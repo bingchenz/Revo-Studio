@@ -11,7 +11,7 @@
     <div class="brand">
       <span class="brand-mark">R3</span>
       <span class="brand-title">Revo3 Studio</span>
-      <span class="brand-sub mono">U21T · 21自由度 · 115指尖触觉</span>
+      <span class="brand-sub mono">v0.3 · U21T 21DoF · 115触觉</span>
     </div>
     <nav class="workspace-tabs" role="tablist">
       <button class="tab-btn active" data-tab="replay" role="tab">仿真对齐回放</button>
@@ -19,10 +19,15 @@
       <button class="tab-btn" data-tab="calib" role="tab">触觉标定实验</button>
     </nav>
     <div class="topbar-status mono">
+      <button id="btn-toggle-left" class="btn ghost" title="折叠/展开左侧栏" style="padding:2px 6px;min-height:22px;font-size:11px;">◀左</button>
+      <button id="btn-toggle-right" class="btn ghost" title="折叠/展开右侧栏" style="padding:2px 6px;min-height:22px;font-size:11px;">右▶</button>
+      <span class="sep"></span>
       <span id="live-status-dot" class="status-dot ok"></span>
-      <span id="live-status-text">模拟源 · 20 Hz</span>
+      <span id="live-status-text" title="实时采集状态">模拟源 · 20.0 Hz</span>
       <span class="sep"></span>
       <span id="res-mem">内存 —</span>
+      <span class="sep"></span>
+      <button id="btn-open-guide" class="btn secondary" title="打开中文操作指南与术语说明" style="padding:2px 8px;min-height:22px;font-size:11px;">? 指南</button>
     </div>
   </header>
 
@@ -37,6 +42,10 @@
         </div>
       </div>
       <div class="pane-body flush">
+        <div id="vault-drop-zone" class="vault-drop-zone" title="拖拽本地 .jsonl 日志到此或点击选择打开">
+          拖拽 .jsonl 到此直接打开（或点击选择）
+          <input id="vault-file-input" type="file" accept=".jsonl" style="display:none;" />
+        </div>
         <div class="vault-filter">
           <input id="vault-search" type="text" placeholder="筛选文件名、物体或异常..." />
         </div>
@@ -66,9 +75,9 @@
           <div class="scrubber-row">
             <input id="replay-scrubber" type="range" min="0" max="0" value="0" />
           </div>
-          <canvas id="scrubber-anomaly-bar" height="12"></canvas>
+          <canvas id="scrubber-anomaly-bar" height="14"></canvas>
           <div class="scrubber-meta mono muted">
-            <span>红/橙色带 = 自动异常区 · 快捷键 [ / ] 设切片窗 · 空格播放</span>
+            <span>红/橙=自动异常 · 青竖线=人工打标事件 · [ / ] 设切片窗 · 空格播放</span>
             <span id="slice-window-hud">切片窗：[0.00s, 0.00s]</span>
           </div>
         </div>
@@ -110,8 +119,11 @@
 
         <div class="scopes-wrap">
           <div class="subbar">
-            <span id="replay-scopes-title" class="section-title">同步核心波形（点击波形直达对应帧）</span>
-            <span class="mono muted" style="font-size:11px;white-space:nowrap;">蓝区 = AI 故障切片窗</span>
+            <div class="toolbar" style="gap:8px;">
+              <span id="replay-scopes-title" class="section-title">同步四轨波形（点击直达帧）</span>
+              <select id="scope-joint-select" title="选择第 1 轨观测关节（支持全部 21 自由度）"></select>
+            </div>
+            <span class="mono muted" style="font-size:11px;white-space:nowrap;">轨1 关节 · 轨2 电流mA · 轨3 触觉 · 轨4 转速/延时</span>
           </div>
           <canvas id="replay-scopes-canvas"></canvas>
         </div>
@@ -123,6 +135,17 @@
         <h2>仿真对齐与故障诊断</h2>
       </div>
       <div class="pane-body">
+        <div class="section">
+          <div class="section-title">实机配置与掌心/指腹遥测</div>
+          <table class="kv-table mono">
+            <tbody id="trial-cfg-tbody">
+              <tr><td colspan="2" class="muted">选择日志后自动解析 MIT PD、Profile 与故障状态</td></tr>
+            </tbody>
+          </table>
+          <div id="replay-pad-strip" class="pad-strip mono"></div>
+          <div id="replay-frame-flags" class="hint-line mono"></div>
+        </div>
+
         <div class="section">
           <div class="section-title">RevoLab 仿真对齐指标</div>
           <table class="kv-table mono">
@@ -147,7 +170,7 @@
             </div>
             <label class="toggle-inline" style="margin:4px 0 6px;font-size:11px;">
               <input id="chk-bridge-video" type="checkbox" />
-              <span>同步录制 RTX 视频（5 Hz，较慢；不勾选则极速仅出 3D 场景）</span>
+              <span>同步录制 RTX 视频（5 Hz，较慢；不勾选极速出 3D）</span>
             </label>
             <div class="btn-row">
               <button id="btn-run-physx" class="btn primary" style="flex:1;">后台 PhysX 复现</button>
@@ -159,12 +182,13 @@
         </div>
 
         <div class="section">
-          <div class="section-title">关键异常定位（点击跳转）</div>
+          <div class="section-title">分组异常与人工事件（点击跳转）</div>
           <div id="anomaly-list" class="anomaly-list"></div>
+          <div id="replay-events-list" class="event-list mono" style="margin-top:6px;"></div>
         </div>
 
         <div class="section">
-          <div class="section-title">导出 AI 故障切片</div>
+          <div class="section-title">导出 AI 故障切片（含配对仿真与 CoP）</div>
           <div class="form-row">
             <label>时间窗 (s)</label>
             <div class="inline-pair">
@@ -185,7 +209,7 @@
         </div>
 
         <details class="details-fold">
-          <summary>展开详情：当前帧 Top-5 关节偏差 &amp; 初始化参数</summary>
+          <summary>展开详情：当前帧 Top-5 关节偏差 &amp; 初始化元数据</summary>
           <div style="margin-top:8px;">
             <table class="data-table mono">
               <thead>
@@ -207,35 +231,70 @@
   <main id="ws-live" class="workspace">
     <aside class="pane pane-left">
       <div class="pane-head">
-        <h2>硬件接入与录制</h2>
+        <h2>硬件接入与 Live-Tail</h2>
         <button id="btn-live-pause" class="btn ghost">暂停刷新</button>
       </div>
       <div class="pane-body">
         <div class="section">
-          <div class="section-title">数据源</div>
+          <div class="section-title">数据源（策略运行时选 Live-Tail 不占串口）</div>
           <div class="form-row">
             <label>模式</label>
             <select id="live-mode-select">
               <option value="mock">模拟演示手（无硬件）</option>
-              <option value="hardware">Revo3 U21T 真机串口</option>
+              <option value="hardware">Revo3 U21T 真机串口（只读）</option>
+              <option value="tail">Live-Tail 跟踪运行中 JSONL</option>
             </select>
           </div>
-          <div class="form-row">
-            <label>SDK 后端</label>
-            <select id="live-backend-select">
-              <option value="stark" selected>bc-stark-sdk (v3_*)</option>
-              <option value="revo3">bc-revo3-sdk (revo3_*)</option>
-              <option value="auto">自动检测</option>
-            </select>
-          </div>
-          <div class="form-row">
-            <label>串口 / ID</label>
-            <div class="inline-pair">
-              <input id="live-port" type="text" placeholder="/dev/ttyUSB0 (留空自动)" />
-              <input id="live-slave" type="number" value="126" class="w-64" />
+          <div id="live-hw-fields">
+            <div class="form-row">
+              <label>SDK 后端</label>
+              <select id="live-backend-select">
+                <option value="revo3" selected>bc-revo3-sdk (revo3_*)</option>
+                <option value="stark">bc-stark-sdk (v3_*)</option>
+                <option value="auto">自动检测</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>串口 / ID</label>
+              <div class="inline-pair">
+                <input id="live-port" type="text" placeholder="/dev/ttyUSB0 或 by-id" />
+                <input id="live-slave" type="number" value="127" class="w-64" />
+              </div>
+            </div>
+            <div class="form-row">
+              <label>波特率</label>
+              <select id="live-baud">
+                <option value="5000000" selected>5000000 (5 Mbps)</option>
+                <option value="3000000">3000000 (3 Mbps)</option>
+                <option value="2000000">2000000 (2 Mbps)</option>
+                <option value="1000000">1000000 (1 Mbps)</option>
+                <option value="460800">460800</option>
+                <option value="115200">115200</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>关节配置</label>
+              <select id="live-profile-select" title="应用 sim2real_joint_scale 与 offset；默认四指 MPR 取 -1、零偏全 0">
+                <option value="">内置 YJL 默认 (MPR=-1, 零偏=0)</option>
+              </select>
             </div>
           </div>
-          <button id="btn-live-connect" class="btn secondary" style="width:100%;">连接 / 切换</button>
+          <div id="live-tail-fields" style="display:none;">
+            <div class="form-row">
+              <label>跟踪日志</label>
+              <select id="live-tail-select">
+                <option value="">自动跟踪最新写入的 .jsonl</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>自定义路径</label>
+              <input id="live-tail-custom" type="text" placeholder="留空自动跟踪最新日志" />
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btn-live-connect" class="btn secondary" style="flex:1;">连接 / 切换</button>
+            <button id="btn-live-health" class="btn ghost" title="只读检查固件、温度、故障码与触觉模式">设备体检</button>
+          </div>
           <div id="live-conn-msg" class="hint-line"></div>
         </div>
 
@@ -247,13 +306,14 @@
           </div>
           <div class="form-row">
             <label>物体</label>
-            <input id="rec-obj" type="text" value="cylinder_62mm" />
+            <input id="rec-obj" type="text" value="cylinder" />
           </div>
           <div class="btn-row">
             <button id="btn-rec-toggle" class="btn primary" style="flex:1;">开始录制</button>
             <span id="rec-badge" class="badge neutral mono">待机</span>
           </div>
           <div id="rec-path" class="hint-line mono path-trunc"></div>
+          <button id="btn-open-last-rec" class="btn secondary" style="display:none;width:100%;margin-top:6px;">打开刚录制的日志 →</button>
         </div>
 
         <div class="section">
@@ -278,6 +338,7 @@
               <button id="btn-th-apply" class="btn secondary">应用</button>
             </div>
           </div>
+          <div id="live-th-msg" class="hint-line mono"></div>
           <div class="btn-row" style="margin-top:6px;">
             <button id="btn-baseline-capture" class="btn secondary" style="flex:1;">采空载基线 (20帧)</button>
             <button id="btn-baseline-clear" class="btn ghost">清除</button>
@@ -303,12 +364,12 @@
       <div class="center-split">
         <div class="canvas-wrap">
           <canvas id="live-3d-canvas"></canvas>
-          <div class="canvas-hud mono">拖拽旋转 · 滚轮缩放 · 青：实机关节 · 橙虚线：目标关节</div>
+          <div id="live-3d-hud" class="canvas-hud mono">拖拽旋转 · 滚轮缩放 · 青：实机关节 · 橙虚线：目标关节</div>
         </div>
         <div class="tactile-wrap">
           <div class="subbar">
             <span class="section-title">五指 CAD 标定触觉点阵（115 点）</span>
-            <span id="live-tactile-hover" class="mono muted">悬停查看点位与数值</span>
+            <span id="live-tactile-hover" class="mono muted">悬停任意点位查看实时通道与 ADC</span>
           </div>
           <canvas id="live-tactile-canvas"></canvas>
         </div>
@@ -317,9 +378,10 @@
 
     <aside class="pane pane-right">
       <div class="pane-head">
-        <h2>21 关节实时状态</h2>
-        <span id="live-sat-badge" class="badge neutral">0 饱和</span>
+        <h2>21 自由度实时遥测</h2>
+        <span id="live-sat-badge" class="badge neutral mono">0 饱和</span>
       </div>
+      <div id="live-pad-strip" class="pad-strip mono" style="padding:4px 10px 0 10px;"></div>
       <div class="pane-body flush">
         <table class="data-table mono">
           <thead>
@@ -329,6 +391,7 @@
               <th class="num">目标°</th>
               <th class="num">差°</th>
               <th class="num">mA</th>
+              <th class="num">°C</th>
             </tr>
           </thead>
           <tbody id="live-joint-tbody"></tbody>
@@ -337,26 +400,30 @@
     </aside>
   </main>
 
-  <!-- ==================== 工作区 3：触觉标定实验 ==================== -->
+  <!-- ==================== 工作区 3：触觉标定实验（4步向导） ==================== -->
   <main id="ws-calib" class="workspace">
     <aside class="pane pane-left">
       <div class="pane-head">
-        <h2>无损触觉标定与探针</h2>
+        <h2>标定工作流向导</h2>
       </div>
       <div class="pane-body">
         <div class="section">
-          <div class="section-title">Step 1 · 3D 打印探针下载 (STL)</div>
+          <div class="section-title">Step 1 · 准备探针与空载基线</div>
+          <div id="calib-conn-summary" class="hint-line mono" style="margin-top:0;margin-bottom:6px;">正在同步连接与持久化进度...</div>
           <div class="btn-row" style="margin-bottom:6px;">
-            <a class="btn secondary" href="/api/probes/point_1p8mm" download style="flex:1;">Ø1.8mm 点探针</a>
-            <a class="btn secondary" href="/api/probes/spread_6p0mm" download style="flex:1;">Ø6.0mm 扩散针</a>
+            <button id="btn-calib-baseline" class="btn secondary" style="flex:1;">一键采空载基线 (20帧)</button>
           </div>
-          <div class="hint-line">实测拇指最小点距 2.57 mm，四指 3.30 mm；Ø1.8 mm 球头确保单点独立激励。</div>
+          <div class="btn-row">
+            <a class="btn ghost" href="/api/probes/point_1p8mm" download style="flex:1;border:1px solid var(--border);">Ø1.8mm 点探针 STL</a>
+            <a class="btn ghost" href="/api/probes/spread_6p0mm" download style="flex:1;border:1px solid var(--border);" title="可选：用于后续空间 PSF 扩散宽度验证">Ø6.0mm 扩散针</a>
+          </div>
         </div>
 
         <div class="section">
-          <div class="section-title">Step 2 · 空间双射与硅胶 PSF 标定</div>
+          <div class="section-title">Step 2 · 五指逐点双射采集（支持自动续采）</div>
+          <div id="calib-finger-pills" class="finger-progress-row mono"></div>
           <div class="form-row">
-            <label>测试手指</label>
+            <label>当前手指</label>
             <select id="calib-finger">
               <option value="thumb">拇指 (31 点)</option>
               <option value="index">食指 (21 点)</option>
@@ -366,69 +433,119 @@
             </select>
           </div>
           <div class="form-row">
-            <label>实测逐点</label>
+            <label>目标点 ID</label>
             <div class="inline-pair">
-              <input id="calib-point-id" type="number" value="1" min="1" max="31" class="w-64" title="当前按压的官方 CAD 点位 ID" />
-              <button id="btn-calib-capture-pt" class="btn secondary" style="flex:1;">捕获峰值</button>
+              <input id="calib-point-id" type="number" value="1" min="1" max="31" class="w-64" title="当前按压的官方 CAD 点位 ID（支持空格键快速捕获）" />
+              <button id="btn-calib-capture-pt" class="btn secondary" style="flex:1;" title="快捷键：空格">捕获 (空格)</button>
               <button id="btn-calib-live-solve" class="btn primary">求解</button>
             </div>
           </div>
+          <div class="form-row" style="margin-top:4px;">
+            <label>免手点模式</label>
+            <div class="inline-pair" style="align-items:center;">
+              <label class="toggle-inline" style="margin:0;font-size:11.5px;flex:1;">
+                <input id="chk-auto-latch" type="checkbox" />
+                <span>自动稳态锁存</span>
+              </label>
+              <input id="auto-latch-th" type="number" value="120" step="10" class="w-64" title="自动锁存触发阈值 (ΔADC)" />
+            </div>
+          </div>
+          <div class="live-peak-bar"><div id="calib-peak-fill"></div></div>
+          <div id="calib-live-readout" class="hint-line mono">实时峰值通道：等待采集帧...</div>
           <div class="btn-row" style="margin-top:6px;">
-            <label class="btn ghost" style="flex:1;text-align:center;cursor:pointer;">
+            <label class="btn ghost" style="flex:1;text-align:center;cursor:pointer;border:1px solid var(--border);">
               导入实测矩阵 JSON
               <input id="calib-matrix-file" type="file" accept=".json" style="display:none;" />
             </label>
-            <button id="btn-calib-live-reset" class="btn ghost">清空点位</button>
+            <button id="btn-calib-live-reset" class="btn ghost">清空该指</button>
           </div>
-          <div id="calib-live-status" class="hint-line mono">实测采点进度：0 点（接真机后先采空载基线，再逐点按压捕获）</div>
-          <details class="details-fold" style="margin-top:8px;">
-            <summary>算法模拟演示（合成数据，不覆盖真机映射）</summary>
-            <div style="margin-top:6px;">
-              <div class="form-row">
-                <label>模拟 PSF σ</label>
-                <input id="calib-sigma" type="number" value="1.7" step="0.1" min="0.5" max="5.0" />
-              </div>
-              <label class="toggle-inline">
-                <input id="calib-inject-swap" type="checkbox" />
-                <span>注入人为按错测试（验证数学门控拦截）</span>
-              </label>
-              <button id="btn-calib-sim" class="btn secondary" style="width:100%;margin-top:6px;">运行算法模拟演示</button>
-            </div>
-          </details>
+          <div id="calib-live-status" class="hint-line mono">就绪：点击右侧 CAD 点阵可跳选任意点，按空格或启用自动锁存逐点采集。</div>
         </div>
 
         <div class="section">
-          <div class="section-title">Step 3 · 电流阈值标定 &amp; 敏感度试算</div>
+          <div class="section-title">Step 3 · 分指电流滞回阈值 &amp; 实测 Parity 验收</div>
           <div class="form-row">
             <label>真机数据包</label>
             <select id="parity-trial-select"></select>
           </div>
-          <button id="btn-calib-thresholds" class="btn secondary" style="width:100%;margin-bottom:6px;">按电流标定五指滞回阈值</button>
-          <div id="calib-th-result" class="hint-line mono">需选含原始 ADC + 电机电流的真机包（如 12/04 闭环日志）</div>
-          <div class="form-row" style="margin-top:8px;">
-            <label>PSF σ / 阈值</label>
-            <div class="inline-pair">
-              <input id="parity-sigma" type="number" value="1.7" step="0.1" />
-              <input id="parity-thresh" type="number" value="0.35" step="0.05" />
-            </div>
+          <div class="btn-row" style="margin-bottom:6px;">
+            <button id="btn-calib-thresholds" class="btn secondary" style="flex:1;">分指电流标定阈值</button>
+            <button id="btn-real-parity" class="btn secondary" title="对已配对 PhysX 仿真的日志运行正式 4 项指标验收">实测 Parity</button>
           </div>
-          <button id="btn-run-parity" class="btn ghost" style="width:100%;">敏感度试算：8mm 过扩散 vs PSF（合成代理）</button>
-          <table class="data-table mono" style="margin-top:8px;">
+          <div class="btn-row" style="margin-bottom:6px;">
+            <button id="btn-download-th-yaml" class="btn ghost" style="flex:1;border:1px solid var(--border);">下载 thresholds.yaml</button>
+            <button id="btn-apply-th-live" class="btn ghost" style="flex:1;border:1px solid var(--border);">一键回填实时监控</button>
+          </div>
+          <div id="calib-th-result" class="hint-line mono" style="white-space:pre-wrap;">优先使用日志 initialization.touch_baseline 真 40 帧空载窗口与分指电机电流。</div>
+          <table class="data-table mono" style="margin-top:6px;">
             <thead>
-              <tr><th>指标 (合成代理)</th><th class="num">8mm 过扩散</th><th class="num">PSF 标定</th></tr>
+              <tr><th>指标 (配对实测)</th><th class="num">数值</th></tr>
             </thead>
-            <tbody id="parity-tbody">
-              <tr><td colspan="3" class="muted">离线敏感度试算，非真机二次修正</td></tr>
+            <tbody id="real-parity-tbody">
+              <tr><td colspan="2" class="muted">选含配对 PhysX 仿真的日志，点击“实测 Parity”验收</td></tr>
             </tbody>
           </table>
         </div>
+
+        <details class="details-fold" style="margin-bottom:8px;">
+          <summary>离线关节零偏 &amp; 速度源审计（SysID 空载扫频日志）</summary>
+          <div style="margin-top:8px;">
+            <div class="form-row">
+              <label>扫频日志</label>
+              <select id="joint-audit-trial-select"></select>
+            </div>
+            <div class="btn-row" style="margin-bottom:6px;">
+              <button id="btn-run-joint-audit" class="btn secondary" style="flex:1;">运行离线标定审计</button>
+              <button id="btn-dl-joint-yaml" class="btn ghost" style="display:none;border:1px solid var(--border);">下载 Profile</button>
+            </div>
+            <div id="joint-audit-result" class="hint-line mono" style="white-space:pre-wrap;">对比 sdk_raw / fd_20hz / causal_linreg_35ms 速度 RMSE 并拟合每关节零偏。</div>
+          </div>
+        </details>
+
+        <details class="details-fold">
+          <summary>离线算法演示 &amp; 8mm 过扩散敏感度试算（合成数据）</summary>
+          <div style="margin-top:8px;">
+            <div class="form-row">
+              <label>模拟 PSF σ</label>
+              <input id="calib-sigma" type="number" value="1.7" step="0.1" min="0.5" max="5.0" />
+            </div>
+            <label class="toggle-inline">
+              <input id="calib-inject-swap" type="checkbox" />
+              <span>注入人为按错测试（验证数学门控拦截）</span>
+            </label>
+            <button id="btn-calib-sim" class="btn secondary" style="width:100%;margin-bottom:8px;">运行双射算法模拟演示</button>
+
+            <div class="form-row">
+              <label>PSF σ / 阈值</label>
+              <div class="inline-pair">
+                <input id="parity-sigma" type="number" value="1.7" step="0.1" />
+                <input id="parity-thresh" type="number" value="0.35" step="0.05" />
+              </div>
+            </div>
+            <button id="btn-run-parity" class="btn ghost" style="width:100%;border:1px solid var(--border);">合成试算：8mm 过扩散 vs PSF</button>
+            <table class="data-table mono" style="margin-top:6px;">
+              <thead>
+                <tr><th>指标 (合成代理)</th><th class="num">8mm 过扩散</th><th class="num">PSF 标定</th></tr>
+              </thead>
+              <tbody id="parity-tbody">
+                <tr><td colspan="3" class="muted">仅用于离线理解核宽度效应，不影响真机配置</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
       </div>
     </aside>
 
     <section class="pane pane-center">
+      <div class="wizard-bar mono" id="calib-wizard-bar">
+        <div class="wiz-step active" data-step="1">① 连手 &amp; 空载基线</div>
+        <div class="wiz-step" data-step="2">② 逐点双射采集</div>
+        <div class="wiz-step" data-step="3">③ 三重数学门控</div>
+        <div class="wiz-step" data-step="4">④ 导出真机配置</div>
+      </div>
       <div class="pane-head">
-        <h2>CAD 指尖点位与实测响应矩阵</h2>
-        <span id="calib-psf-meta" class="mono muted">—</span>
+        <h2>CAD 引导点阵与响应矩阵（点击 CAD 点位可切换目标）</h2>
+        <span id="calib-psf-meta" class="mono muted">等待实测采集或导入矩阵</span>
       </div>
       <div class="calib-center-grid">
         <div class="calib-box">
@@ -451,25 +568,39 @@
     <aside class="pane pane-right">
       <div class="pane-head">
         <h2>数学检验门控</h2>
-        <span id="calib-overall-badge" class="badge neutral">待检测</span>
+        <span id="calib-overall-badge" class="badge neutral">未求解</span>
       </div>
       <div class="pane-body">
         <div class="section">
           <table class="kv-table mono">
-            <tbody id="calib-gates-tbody"></tbody>
+            <tbody id="calib-gates-tbody">
+              <tr><td colspan="2" class="muted">完成当前手指采集并点击“求解”后显示 3 重门控结果</td></tr>
+            </tbody>
           </table>
         </div>
         <div class="section">
           <div class="section-title">问题点位定位</div>
-          <div id="calib-flagged" class="mono muted">无异常点位</div>
+          <div id="calib-flagged" class="mono muted">尚未执行双射检验</div>
         </div>
         <div class="section">
-          <div class="section-title">导出无损映射配置</div>
-          <button id="btn-download-map" class="btn secondary" style="width:100%;">下载 sensor_map.yaml</button>
+          <div class="section-title">Step 4 · 导出无损映射配置</div>
+          <div id="calib-export-progress" class="hint-line mono" style="margin-top:0;margin-bottom:8px;">五指完成度：0/5 指</div>
+          <button id="btn-download-map" class="btn primary" style="width:100%;">下载 sensor_map.yaml</button>
         </div>
       </div>
     </aside>
   </main>
+
+  <!-- 通用抽屉弹窗（使用指南 / 设备只读体检） -->
+  <div id="studio-modal" class="modal-backdrop">
+    <div class="modal-panel">
+      <div class="modal-head">
+        <span id="modal-title" style="font-weight:600;font-size:13px;">详情</span>
+        <button id="btn-close-modal" class="btn ghost">关闭 (Esc)</button>
+      </div>
+      <div id="modal-body" class="modal-body mono"></div>
+    </div>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>

@@ -21,21 +21,23 @@ revo3-studio --host 0.0.0.0 --port 8765
 PYTHONPATH=. python -m revo3_studio --host 127.0.0.1 --port 8765
 ```
 
-Add any external project's log directory with `--data-dir /path/to/logs` (repeatable), or point to a custom RevoLab checkout via `REVOLAB_ROOT=/path/to/RevoLab`.
+Add any external project's log directory with `--data-dir /path/to/logs` (repeatable), point to a custom RevoLab checkout via `REVOLAB_ROOT=/path/to/RevoLab`, and optionally set `REVOLAB_PYTHON=/path/to/revolab/bin/python` when running Revo3 Studio from a lightweight Python environment.
 
 ## 2. Three Integrated Workspaces
 
-1. **Live Console**:
-   - Switch between the built-in Revo3 U21T Mock Simulator and real hardware (`bc-stark-sdk`).
-   - Interactive 3D FK skeleton + ghost target + 115-taxel fingertip heatmap + 21-DoF tabular monitor (85%/95% current saturation alerts) + `/resources` bus/CPU/RAM telemetry.
-   - Zero-drop JSONL recorder (`revo3_studio_v1`) with hotkey semantic event tagging (`1–5`).
+1. **Live Console & Live-Tail**:
+   - Switch between the built-in Revo3 U21T Mock Simulator, read-only real hardware (`bc-revo3-sdk` / `bc-stark-sdk` with `Revo3Profile` scale/offset alignment, causal sliding-window velocity estimation, and read-only device health check), and **Live-Tail** (incrementally monitors running closed-loop JSONL logs without RS485 port contention).
+   - Interactive 3D FK skeleton + ghost target + 115-taxel fingertip heatmap + palm/finger-pad chips + 21-DoF tabular monitor (current saturation & temperature alerts) + `/resources` bus/CPU/RAM/FPS telemetry.
+   - Zero-drop JSONL recorder (`revo3_studio_v1`) with hotkey semantic event tagging (`1–5`) and one-click jump to replay on stop.
 2. **Replay & Fault Slice**:
-   - Auto-loads RevoLab policy logs, 100 Hz SysID logs, and `revo3_studio_v1` recordings.
-   - Automatically detects and highlights anomalies (`init_grasp_error`, `joint_tracking_lag`, `current_saturation`, `tactile_blank`, `finger_zero_touch`, `bus_timing_jitter`) directly on the timeline scrubber.
-   - **Export AI Fault Slice**: exports a compact `< 2 MB` bundle (`slice_manifest.json`, `slice_summary.md`, `slice_data.npz`, `anomaly_report.json`, `keyframes_mosaic.png`) for direct human-to-Agent root-cause analysis.
-3. **Tactile Calibration Lab**:
+   - Auto-loads RevoLab policy logs, 100 Hz SysID logs, `revo3_studio_v1` recordings, and drag-and-drop `.jsonl` files.
+   - Parses MIT `kp/kd`, hardware profile, palm & 5-pad activation, motor error codes, `anti_windup_clamped_joints`, and `events` timeline markers; displays 4-track synchronized scopes (selectable 21-DoF joint, independent current, tactile, speed/lag) and grouped expandable anomalies.
+   - **Export AI Fault Slice**: exports a compact `< 2 MB` bundle (`slice_manifest.json`, `slice_summary.md`, `slice_data.npz`, `anomaly_report.json`, `keyframes_mosaic.png`) including paired PhysX simulation arrays and window-local CoP tactile parity for direct human-to-Agent root-cause analysis.
+3. **Tactile Calibration Lab (4-Step Wizard + Offline Joint Audit)**:
+   - Persistent 5-finger calibration progress (`recordings/calibration_state.json`), single-operator **Spacebar + Auto-Latch** capture with beep & auto-advance, unpermuted raw SDK baseline isolation, and `<5`-finger export guard.
    - Hungarian Linear Sum Assignment bijection solver with 3 mathematical verification gates (`Bijection`, `SNR & Separation`, `Spatial Distance-Crosstalk Spearman Monotonicity`) and empirical silicone PSF $\sigma$ fitting.
-   - 4-metric binary tactile parity audit (Taxel IoU/F1, Area Ratio, Active Frame Rate Gap, CoP Error in mm).
+   - Per-finger current-referenced hysteresis threshold calibration anchored to `initialization.touch_baseline` unloaded frames with `tactile_thresholds.yaml` export and 1-click Live Monitor apply.
+   - Real paired 4-metric binary tactile parity audit (Taxel IoU/F1, Area Ratio, Active Frame Rate Gap, CoP Error in mm) + offline SysID joint zero-offset & velocity-source RMSE audit.
    - Ready-to-slice watertight STL downloads for the Ø1.8 mm point-mapping probe and Ø6.0 mm PSF spread probe (`probes/`).
 
 ## 3. 3D-Printable Tactile Calibration Probes

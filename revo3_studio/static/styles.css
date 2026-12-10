@@ -414,3 +414,103 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 }
 .calib-box:last-child { border-right: none; }
 .calib-box canvas { flex: 1; width: 100%; min-height: 0; display: block; }
+
+/* Responsive & Collapsible Sidebars */
+.workspace.hide-left { grid-template-columns: 0px 1fr 336px; }
+.workspace.hide-left > .pane-left { display: none; }
+.workspace.hide-right { grid-template-columns: 300px 1fr 0px; }
+.workspace.hide-right > .pane-right { display: none; }
+.workspace.hide-left.hide-right { grid-template-columns: 0px 1fr 0px; }
+
+@media (max-width: 1366px) {
+  .workspace { grid-template-columns: 244px 1fr 286px; }
+  .workspace.hide-left { grid-template-columns: 0px 1fr 286px; }
+  .workspace.hide-right { grid-template-columns: 244px 1fr 0px; }
+  .brand-sub { display: none; }
+}
+@media (max-width: 1024px) {
+  .workspace { grid-template-columns: 220px 1fr 252px; }
+  .replay-top-grid { grid-template-columns: 1fr 1fr; }
+}
+
+/* Wizard & 5-Finger Completion Strip */
+.wizard-bar {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+  padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+.wiz-step {
+  font-size: 11px; color: var(--text-2); padding: 4px 6px; border-radius: 4px;
+  background: rgba(255,255,255,0.03); border: 1px solid var(--border); text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.wiz-step.done { color: var(--ok); border-color: rgba(16,185,129,0.35); background: var(--ok-soft); }
+.wiz-step.active { color: #93c5fd; border-color: rgba(37,99,235,0.45); background: var(--accent-soft); }
+
+.finger-progress-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-bottom: 8px; }
+.fp-pill {
+  font-size: 10.5px; text-align: center; padding: 4px 2px; border-radius: 4px;
+  border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text-2);
+  cursor: pointer; user-select: none;
+}
+.fp-pill.selected { border-color: var(--accent); color: var(--text-1); }
+.fp-pill.done { background: var(--ok-soft); border-color: rgba(16,185,129,0.45); color: var(--ok); }
+.fp-pill.partial { background: var(--warn-soft); border-color: rgba(245,158,11,0.4); color: #f59e0b; }
+
+/* Palm & Finger Pad Strip */
+.pad-strip { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.pad-chip {
+  font-size: 10.5px; padding: 2px 6px; border-radius: 3px;
+  background: rgba(255,255,255,0.05); color: var(--text-2); border: 1px solid var(--border);
+}
+.pad-chip.hit { background: var(--warn-soft); color: #f59e0b; border-color: rgba(245,158,11,0.45); }
+.pad-chip.crit { background: var(--danger-soft); color: #f87171; border-color: rgba(239,68,68,0.45); }
+
+/* Grouped Anomaly Accordion */
+.anom-group {
+  background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 4px;
+  margin-bottom: 4px; overflow: hidden;
+}
+.anom-group summary {
+  padding: 5px 8px; font-size: 11.5px; cursor: pointer; display: flex;
+  align-items: center; justify-content: space-between; gap: 6px; user-select: none;
+}
+.anom-group summary:hover { background: rgba(255,255,255,0.03); }
+.anom-group-items { padding: 4px 6px 6px 6px; display: flex; flex-direction: column; gap: 4px; }
+
+/* Drag-and-drop JSONL highlight */
+.vault-drop-zone {
+  margin: 6px 8px 0 8px; padding: 6px 8px; border: 1px dashed var(--border-strong);
+  border-radius: 4px; text-align: center; font-size: 11px; color: var(--text-3);
+  cursor: pointer;
+}
+.vault-drop-zone.drop-active {
+  border-color: var(--accent); background: var(--accent-soft); color: #93c5fd;
+}
+
+/* Modal & Guide Drawer */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 90; background: rgba(6, 9, 14, 0.72);
+  display: none; align-items: center; justify-content: center; padding: 20px;
+}
+.modal-backdrop.open { display: flex; }
+.modal-panel {
+  width: min(760px, 92vw); max-height: 84vh; display: flex; flex-direction: column;
+  background: var(--bg-pane); border: 1px solid var(--border-strong); border-radius: 6px;
+  overflow: hidden;
+}
+.modal-head {
+  height: 40px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between;
+  border-bottom: 1px solid var(--border); background: var(--bg-elevated);
+}
+.modal-body {
+  padding: 14px 16px; overflow-y: auto; font-size: 12.5px; line-height: 1.55;
+  white-space: pre-wrap; word-break: break-word;
+}
+.live-peak-bar {
+  height: 6px; border-radius: 3px; background: rgba(255,255,255,0.07);
+  overflow: hidden; margin-top: 4px;
+}
+.live-peak-bar > div {
+  height: 100%; width: 0%; background: var(--ok); transition: width 0.08s linear;
+}

@@ -59,6 +59,12 @@ class LoadedTrial:
     sim_object: dict[str, Any] | None = None  # Full 3D object & environment interaction state in hand frame
     sim_video_path: Path | None = None  # Optional Isaac Sim rendered MP4 video
     sim_parity_summary: dict[str, Any] | None = None
+    # Additional real-deploy diagnostics (v0.3)
+    unloaded_touch_baseline: np.ndarray | None = None  # (T0, 115) real unloaded touch_baseline window
+    palm_pad_delta: dict[str, np.ndarray] | None = None  # {Palm, Tpad, Ipad, Mpad, Rpad, Lpad} -> (T,) peak ΔADC
+    motor_error_mask: np.ndarray | None = None  # (T,) bool any nonzero motor_error_code or collision_active
+    anti_windup_count: np.ndarray | None = None  # (T,) int count of anti-windup clamped joints per frame
+    anti_windup_joints: list[list[str]] | None = None
     # Metadata, init health, and auto-detected anomalies
     header: dict[str, Any] = None  # type: ignore[assignment]
     init_health: dict[str, Any] = None  # type: ignore[assignment]
@@ -77,8 +83,54 @@ def _reorder_to_policy(arr: np.ndarray, src_order: Sequence[str], dst_order: Seq
     return arr[:, indices]
 
 
-def _extract_sensor_channel_perm(header: dict[str, Any]) -> dict[str, list[int]] | None:
-    """Extract optional per-finger 0-based SDK->official channel permutation from log header."""
+def _extract_sensor_channel_perm(
+    header: dict[str, Any],
+    stages: dict[str, Any] | None = None,
+) -> dict[str, list[int]] | None:
+    """Extract optional per-finger 0-based SDK->official channel permutation from init or header."""
+    # Priority 1: Real deployment initialization[stage="touch_baseline"].details.sdk_channel_ids_by_module
+    tb = (stages or {}).get("touch_baseline") or {}
+    ch_by_mod = tb.get("sdk_channel_ids_by_module")
+    if isinstance(ch_by_mod, list) and len(ch_by_mod) == len(FINGERS):
+        perm_by_finger: dict[str, list[int]] = {}
+        ok = True
+        for f, ch in zip(FINGERS, ch_by_mod):
+            n_exp = FINGER_TIP_COUNTS[f]
+            if not isinstance(ch, list) or len(ch) != n_exp:
+                ok = False
+                break
+            ch_int = [int(x) for x in ch]
+            if sorted(ch_int) == list(range(1, n_exp + 1)):
+                perm_by_finger[f] = [x - 1 for x in ch_int]
+            elif sorted(ch_int) == list(range(n_exp)):
+                perm_by_finger[f] = ch_int
+            else:
+                ok = False
+                break
+        if ok:
+            return perm_by_finger
+    elif isinstance(ch_by_mod, dict):
+        perm_by_finger = {}
+        ok = True
+        for f in FINGERS:
+            mid = FINGER_TIP_MODULE_ID[f]
+            ch = ch_by_mod.get(str(mid)) or ch_by_mod.get(mid) or ch_by_mod.get(f)
+            n_exp = FINGER_TIP_COUNTS[f]
+            if not isinstance(ch, list) or len(ch) != n_exp:
+                ok = False
+                break
+            ch_int = [int(x) for x in ch]
+            if sorted(ch_int) == list(range(1, n_exp + 1)):
+                perm_by_finger[f] = [x - 1 for x in ch_int]
+            elif sorted(ch_int) == list(range(n_exp)):
+                perm_by_finger[f] = ch_int
+            else:
+                ok = False
+                break
+        if ok:
+            return perm_by_finger
+
+    # Priority 2: Header runtime_config / policy_export
     rc = header.get("runtime_config") or {}
     pe = header.get("policy_export") or {}
     candidates = [
@@ -89,7 +141,7 @@ def _extract_sensor_channel_perm(header: dict[str, Any]) -> dict[str, list[int]]
     for fdict in candidates:
         if not isinstance(fdict, dict):
             continue
-        perm_by_finger: dict[str, list[int]] = {}
+        perm_by_finger = {}
         ok = True
         for f in FINGERS:
             entry = fdict.get(f)
@@ -335,11 +387,18 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
 
         init_health: dict[str, Any] = {}
         tb = stages.get("touch_baseline") or {}
+        unloaded_touch_baseline: np.ndarray | None = None
         if tb:
             init_health["touch_threshold_on"] = tb.get("threshold_on")
             init_health["touch_threshold_off"] = tb.get("threshold_off")
             init_health["touch_baseline_max_span"] = tb.get("max_observed_span")
             init_health["touch_baseline_frames"] = tb.get("frames")
+            raw_un = tb.get("raw_unloaded_policy_order")
+            if isinstance(raw_un, list) and len(raw_un) >= 5 and isinstance(raw_un[0], list) and len(raw_un[0]) == 115:
+                try:
+                    unloaded_touch_baseline = np.asarray(raw_un, dtype=np.float64)
+                except Exception:
+                    unloaded_touch_baseline = None
         hi = stages.get("hand_initialized") or {}
         if hi and "q_rad" in hi and "q_rad" in grasp_cfg:
             q_init = np.asarray(hi["q_rad"], dtype=np.float64)
@@ -353,6 +412,42 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
         init_health["grasp_object"] = grasp_cfg.get("object") or object_name
         init_health["grasp_row"] = grasp_cfg.get("row")
         init_health["grasp_scale"] = grasp_cfg.get("scale")
+
+        # MIT PD gains & hardware profile summary
+        mit_cfg = rc.get("mit") or {}
+        kp_vals = mit_cfg.get("kp")
+        kd_vals = mit_cfg.get("kd")
+        if isinstance(kp_vals, list) and kp_vals:
+            k_arr = [float(x) for x in kp_vals]
+            init_health["mit_kp_summary"] = (
+                f"{k_arr[0]:.2f}" if max(k_arr) - min(k_arr) < 1e-4 else f"{min(k_arr):.2f}–{max(k_arr):.2f} (M16={k_arr[16]:.2f})" if len(k_arr) > 16 else f"{min(k_arr):.2f}–{max(k_arr):.2f}"
+            )
+        if isinstance(kd_vals, list) and kd_vals:
+            d_arr = [float(x) for x in kd_vals]
+            init_health["mit_kd_summary"] = (
+                f"{d_arr[0]:.2f}" if max(d_arr) - min(d_arr) < 1e-4 else f"{min(d_arr):.2f}–{max(d_arr):.2f}"
+            )
+        hw_prof = rc.get("hardware_profile") or {}
+        if isinstance(hw_prof, dict) and hw_prof.get("path"):
+            init_health["hardware_profile"] = Path(str(hw_prof["path"])).name
+        if rc.get("anti_windup_margin_deg") is not None:
+            init_health["anti_windup_margin_deg"] = rc.get("anti_windup_margin_deg")
+        if rc.get("preload_current_cap_ma") is not None:
+            init_health["preload_current_cap_ma"] = rc.get("preload_current_cap_ma")
+        arm_st = stages.get("arm_alignment") or {}
+        if arm_st:
+            init_health["arm_alignment_status"] = arm_st.get("status")
+            fp = arm_st.get("final_palm_pose")
+            if isinstance(fp, list) and len(fp) >= 6:
+                init_health["arm_rotvec"] = [round(float(x), 4) for x in fp[3:6]]
+            if arm_st.get("orientation_error_deg") is not None:
+                init_health["arm_orient_err_deg"] = round(float(arm_st["orientation_error_deg"]), 3)
+        post_tel = stages.get("post_init_telemetry") or stages.get("device_telemetry_init") or {}
+        if isinstance(post_tel, dict):
+            temps = post_tel.get("motor_temperatures_c") or post_tel.get("temperatures_c")
+            if isinstance(temps, list) and temps:
+                init_health["init_temp_max_c"] = round(float(max(temps)), 1)
+
         exp_cfg = rc.get("experiment") or {}
         if exp_cfg.get("method"):
             init_health["method"] = exp_cfg.get("method")
@@ -417,8 +512,8 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
             else None
         )
 
-        # Tactile (apply header sensor_map permutation when present)
-        sensor_perm = _extract_sensor_channel_perm(header)
+        # Tactile (apply init touch_baseline OR header sensor_map permutation when present)
+        sensor_perm = _extract_sensor_channel_perm(header, stages=stages)
         raw_list, bits_list = [], []
         for r in frames:
             rv, bv = _extract_touch_115(r, sensor_perm=sensor_perm)
@@ -428,6 +523,60 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
                 bits_list.append(bv)
         touch_raw = np.stack(raw_list, axis=0) if len(raw_list) == n else None
         touch_bits = np.stack(bits_list, axis=0) if len(bits_list) == n else None
+
+        # Palm (M0) + 5 finger-pads (M2/M4/M6/M8/M10) peak delta over baseline
+        pad_mids = (("Palm", "0"), ("Tpad", "2"), ("Ipad", "4"), ("Mpad", "6"), ("Rpad", "8"), ("Lpad", "10"))
+        all_offs = tb.get("all_touch_modules_offset_sdk") if isinstance(tb.get("all_touch_modules_offset_sdk"), dict) else {}
+        palm_pad_delta: dict[str, np.ndarray] | None = None
+        if frames and isinstance(frames[0].get("all_touch_modules_sdk_order"), dict):
+            pad_bufs: dict[str, list[float]] = {name: [] for name, _ in pad_mids}
+            for r in frames:
+                am = r.get("all_touch_modules_sdk_order") or {}
+                for name, mid in pad_mids:
+                    vals = am.get(mid) if isinstance(am, dict) else None
+                    if vals is None and isinstance(am, dict):
+                        vals = am.get(int(mid))
+                    off = all_offs.get(mid) or all_offs.get(int(mid))
+                    if isinstance(vals, list) and vals:
+                        if isinstance(off, list) and len(off) == len(vals):
+                            pk = max(float(v) - float(o) for v, o in zip(vals, off))
+                        else:
+                            pk = max(float(v) for v in vals)
+                        pad_bufs[name].append(pk)
+                    else:
+                        pad_bufs[name].append(0.0)
+            palm_pad_delta = {name: np.asarray(vals, dtype=np.float32) for name, vals in pad_bufs.items()}
+            init_health["palm_pad_hit_pct"] = {
+                name: round(float((arr > 120.0).mean() * 100.0), 1) for name, arr in palm_pad_delta.items()
+            }
+
+        # Motor error codes, collision_active, and anti-windup clamped joints
+        err_mask_vals: list[bool] = []
+        aw_counts: list[int] = []
+        aw_joints_list: list[list[str]] = []
+        has_aw_field = False
+        for r in frames:
+            mt = r.get("motor_telemetry") or {}
+            ec = mt.get("motor_error_code") or []
+            has_err = (any(int(x) != 0 for x in ec) if isinstance(ec, list) else False) or bool(mt.get("collision_active", False))
+            err_mask_vals.append(has_err)
+            diag = r.get("diagnostics") or {}
+            aw = diag.get("anti_windup_clamped_joints")
+            if aw is not None:
+                has_aw_field = True
+                jlist = [str(x) for x in aw] if isinstance(aw, list) else []
+                aw_counts.append(len(jlist))
+                aw_joints_list.append(jlist)
+            else:
+                aw_counts.append(0)
+                aw_joints_list.append([])
+        motor_error_mask = np.asarray(err_mask_vals, dtype=bool)
+        anti_windup_count = np.asarray(aw_counts, dtype=np.int32) if has_aw_field else None
+        anti_windup_joints = aw_joints_list if has_aw_field else None
+        if has_aw_field:
+            init_health["anti_windup_active_pct"] = round(float((anti_windup_count > 0).mean() * 100.0), 1)
+        if bool(motor_error_mask.any()):
+            init_health["motor_fault_frames"] = int(motor_error_mask.sum())
 
         loop_lag_ms = np.asarray([float(r.get("loop_lag_s", 0.0)) * 1000.0 for r in frames], dtype=np.float64)
 
@@ -463,6 +612,29 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
         anomalies, badges = _detect_anomalies(
             t_s, q_rad, target_rad, current_ma, touch_bits, loop_lag_ms, init_health, joint_order
         )
+        if bool(motor_error_mask.any()):
+            badges.insert(0, f"motor_fault:{int(motor_error_mask.sum())}f")
+            anomalies.extend(
+                _contiguous_events(
+                    t_s,
+                    motor_error_mask,
+                    "motor_fault_or_collision",
+                    "critical",
+                    f"Motor error code or collision latch active ({int(motor_error_mask.sum())}/{n} frames)",
+                )
+            )
+        if palm_pad_delta is not None and bool((palm_pad_delta["Palm"] > 120.0).any()):
+            pmask = palm_pad_delta["Palm"] > 120.0
+            badges.append(f"palm_hit:{int(pmask.sum())}f")
+            anomalies.extend(
+                _contiguous_events(
+                    t_s,
+                    pmask,
+                    "palm_contact_real",
+                    "warn",
+                    f"Real palm sensor M0 triggered >120 ΔADC ({int(pmask.sum())}/{n} frames)",
+                )
+            )
         # Auto-attach paired PhysX Real2Sim replay (standardized bridge output OR sibling sim/joints.npz)
         sim_bundle = _load_paired_policy_sim(path, n, q_rad, target_rad, touch_bits)
         sim_src = sim_bundle["source"]
@@ -479,6 +651,11 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
             sim_paired_source=sim_src, sim_q_rad=sim_bundle["q_sim"], sim_touch_bits=sim_bundle["sim_bits"],
             sim_obj_speed_rad_s=sim_bundle["sim_speed"], sim_object=sim_bundle["sim_object"],
             sim_video_path=sim_bundle["video_path"], sim_parity_summary=sim_bundle["parity"],
+            unloaded_touch_baseline=unloaded_touch_baseline,
+            palm_pad_delta=palm_pad_delta,
+            motor_error_mask=motor_error_mask,
+            anti_windup_count=anti_windup_count,
+            anti_windup_joints=anti_windup_joints,
             header=header, init_health=init_health, anomalies=anomalies, anomaly_badges=badges[:6],
             events=events,
         )

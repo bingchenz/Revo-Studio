@@ -1,5 +1,6 @@
-"""Live Revo3 U21T telemetry stream source (Mock Simulator + bc-stark-sdk / bc-revo3-sdk Hardware),
-zero-drop JSONL recorder, semantic hotkey event tagger, baseline calibration, and resource monitor.
+"""Live Revo3 U21T telemetry stream source (Mock + bc-stark-sdk / bc-revo3-sdk Hardware + Live-Tail JSONL),
+zero-drop JSONL recorder, semantic hotkey event tagger, baseline calibration, read-only health check,
+and resource monitor.
 """
 from __future__ import annotations
 
@@ -11,9 +12,10 @@ import os
 import time
 from collections import deque
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 import numpy as np
+import yaml
 
 from .hardware_spec import (
     DEFAULT_POLICY_JOINT_ORDER,
@@ -23,13 +25,23 @@ from .hardware_spec import (
     SDK_JOINT_ORDER,
     Revo3HandModel,
 )
+from .joint_calibration import DEFAULT_YJL_SDK_SCALE, CausalVelocityEstimator
 
 DEG_TO_RAD = math.pi / 180.0
 RPM_TO_RAD_S = 2.0 * math.pi / 60.0
 FINGERTIP_MODULE_IDS: tuple[int, ...] = (1, 3, 5, 7, 9)
+PALM_PAD_MODULES: tuple[tuple[str, str], ...] = (
+    ("Palm", "0"),
+    ("Tpad", "2"),
+    ("Ipad", "4"),
+    ("Mpad", "6"),
+    ("Rpad", "8"),
+    ("Lpad", "10"),
+)
+FINGER_SPLITS: tuple[tuple[int, int], ...] = ((0, 31), (31, 52), (52, 73), (73, 94), (94, 115))
 
 
-def _load_hardware_sdk(backend: str = "stark") -> tuple[str, Any]:
+def _load_hardware_sdk(backend: str = "revo3") -> tuple[str, Any]:
     """Import bc-stark-sdk or bc-revo3-sdk matching deploy/revo3/revo3_deploy/sdk_hand_io.py."""
     if backend == "auto":
         for cand in ("revo3", "stark"):
@@ -84,28 +96,91 @@ def _resolve_baudrate_enum(sdk: Any, baudrate: int) -> Any:
     raise ValueError(f"Unsupported Modbus baudrate {baudrate} for SDK Baudrate enum")
 
 
+def parse_profile_yaml(path: Path) -> dict[str, Any]:
+    """Parse Revo3Profile YAML (sim2real_joint_scale / sim2real_joint_offset / sdk hints)."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    sdk_order = list(data.get("sdk_joint_order") or SDK_JOINT_ORDER)
+    pol_order = list(data.get("policy_joint_order") or DEFAULT_POLICY_JOINT_ORDER)
+
+    def _to_sdk_vec(entry: Any, default_val: float) -> np.ndarray:
+        if entry is None:
+            return np.full(21, default_val, dtype=np.float32)
+        if isinstance(entry, Mapping):
+            order_name = str(entry.get("order", "sdk_joint_order"))
+            vals = list(entry.get("values") or [])
+            if len(vals) != 21:
+                raise ValueError(f"Expected 21 values in profile {path.name}, got {len(vals)}")
+            arr = np.asarray(vals, dtype=np.float32)
+            if order_name == "policy_joint_order":
+                p_map = {n: i for i, n in enumerate(pol_order)}
+                arr = np.asarray([arr[p_map[n]] for n in sdk_order], dtype=np.float32)
+            elif order_name != "sdk_joint_order":
+                raise ValueError(f"Unsupported profile vector order: {order_name}")
+            return arr
+        if isinstance(entry, Sequence) and len(entry) == 21:
+            return np.asarray(entry, dtype=np.float32)
+        raise ValueError(f"Invalid profile joint vector in {path.name}")
+
+    scale = _to_sdk_vec(data.get("sim2real_joint_scale"), 1.0)
+    offset = _to_sdk_vec(data.get("sim2real_joint_offset"), 0.0)
+    if np.any(np.abs(scale) < 1e-6):
+        raise ValueError(f"sim2real_joint_scale contains zero in {path.name}")
+    sdk_cfg = data.get("sdk") or {}
+    return {
+        "name": path.name,
+        "path": str(path.resolve()),
+        "sdk_scale": scale,
+        "sdk_offset_rad": offset,
+        "sdk_joint_order": sdk_order,
+        "baudrate": int(sdk_cfg.get("baudrate", 5000000)),
+        "slave_id": int(sdk_cfg.get("slave_id", 127)),
+        "nonzero_offsets_deg": {
+            sdk_order[i]: round(math.degrees(float(offset[i])), 2)
+            for i in range(21)
+            if abs(float(offset[i])) > 1e-5
+        },
+        "flipped_joints": [sdk_order[i] for i in range(21) if float(scale[i]) < 0.0],
+    }
+
+
 class LiveRevo3Manager:
-    """Manage live Revo3 U21T state, recording, baseline subtraction, events, and system telemetry."""
+    """Manage live Revo3 U21T state, recording, baseline subtraction, live-tail, events, and system telemetry."""
 
     def __init__(self, hand_model: Revo3HandModel, recordings_dir: Path) -> None:
         self.hand_model = hand_model
         self.recordings_dir = Path(recordings_dir)
         self.recordings_dir.mkdir(parents=True, exist_ok=True)
 
-        self.mode: str = "mock"  # "mock" | "hardware"
-        self.sdk_backend: str = "stark"  # "stark" | "revo3"
+        self.mode: str = "mock"  # "mock" | "hardware" | "tail"
+        self.sdk_backend: str = "revo3"  # "revo3" | "stark"
         self.connected: bool = True
         self.port: str | None = None
         self.baudrate: int = 5000000
-        self.slave_id: int = 126
+        self.slave_id: int = 127
         self.rate_hz: float = 20.0
+
+        # Thresholds (scalar defaults + optional 115-ch per-taxel vectors)
         self.threshold_on: float = 120.0
         self.threshold_off: float = 70.0
+        self.threshold_on_115: np.ndarray | None = None
+        self.threshold_off_115: np.ndarray | None = None
+
+        # Active hardware joint profile (safe YJL default: 4 MPR scale=-1, ALL offsets=0.0)
+        self.profile_name: str = "builtin_yjl_default (MPR=-1, offset=0)"
+        self.profile_path: str | None = None
+        self.sdk_scale = np.asarray(DEFAULT_YJL_SDK_SCALE, dtype=np.float32)
+        self.sdk_offset_rad = np.zeros(21, dtype=np.float32)
+
         self._t0: float = time.monotonic()
         self._frame_seq: int = 0
         self._prev_bits = np.zeros(115, dtype=np.float32)
+        self._vel_estimator = CausalVelocityEstimator(window_s=0.035)
+        self._last_sample_mono: float | None = None
+        self._actual_hz: float = 20.0
 
-        # Unloaded tactile baseline & optional calibrated official->SDK channel map
+        # IMPORTANT: baseline_mean_115, baseline_std_115, and _recent_raw_115 ALWAYS store
+        # UNPERMUTED raw SDK channel order! sensor_perm_by_finger is applied ONLY after baseline
+        # subtraction on the output/display/binarization path so re-calibration never double-permutes.
         self.baseline_mean_115: np.ndarray | None = None
         self.baseline_std_115: np.ndarray | None = None
         self.sensor_perm_by_finger: dict[str, list[int]] = {}
@@ -130,10 +205,51 @@ class LiveRevo3Manager:
         self._hw_sdk = None
         self._hw_client = None
         self._last_temps_sdk = np.full(21, np.nan, dtype=np.float32)
+        self._last_errors_sdk: list[int] = [0] * 21
+        self._last_collision_active: bool = False
         self._last_temp_poll_t: float = 0.0
         self._last_bus_ms: float = 1.4
         self._bus_ms_history: list[float] = []
         self._sample_lock = asyncio.Lock()
+
+        # Live-Tail JSONL state (monitors running policy logs without RS485 contention)
+        self.tail_path: Path | None = None
+        self._tail_search_dirs: list[Path] = []
+        self._tail_offset: int = 0
+        self._tail_inode: int | None = None
+        self._tail_s2p_perm: list[int] = list(self._sdk_to_policy_perm)
+        self._tail_touch_offsets: dict[str, list[float]] = {}
+        self._tail_sensor_perm: dict[str, list[int]] | None = None
+        self._tail_last_frame_mono: float = 0.0
+        self._tail_last_payload: dict[str, Any] | None = None
+        self._tail_frame_count: int = 0
+
+    def apply_profile_yaml(self, profile_path: Path | None) -> dict[str, Any]:
+        """Apply a Revo3Profile YAML or reset to safe built-in YJL defaults (MPR=-1, offset=0)."""
+        if profile_path is None:
+            self.profile_name = "builtin_yjl_default (MPR=-1, offset=0)"
+            self.profile_path = None
+            self.sdk_scale = np.asarray(DEFAULT_YJL_SDK_SCALE, dtype=np.float32)
+            self.sdk_offset_rad = np.zeros(21, dtype=np.float32)
+            return {
+                "name": self.profile_name,
+                "path": None,
+                "flipped_joints": [SDK_JOINT_ORDER[i] for i in range(21) if self.sdk_scale[i] < 0],
+                "nonzero_offsets_deg": {},
+            }
+        parsed = parse_profile_yaml(Path(profile_path))
+        self.profile_name = parsed["name"]
+        self.profile_path = parsed["path"]
+        self.sdk_scale = parsed["sdk_scale"]
+        self.sdk_offset_rad = parsed["sdk_offset_rad"]
+        return {
+            "name": parsed["name"],
+            "path": parsed["path"],
+            "flipped_joints": parsed["flipped_joints"],
+            "nonzero_offsets_deg": parsed["nonzero_offsets_deg"],
+            "baudrate": parsed["baudrate"],
+            "slave_id": parsed["slave_id"],
+        }
 
     def _hw_api(self, stark_name: str, revo3_name: str) -> Any:
         name = revo3_name if self.sdk_backend == "revo3" else stark_name
@@ -157,6 +273,55 @@ class LiveRevo3Manager:
                 pass
         else:
             self._hw_client = None
+
+    def _apply_perm_115(self, vec_sdk_115: np.ndarray) -> np.ndarray:
+        """Map an unpermuted 115-ch SDK vector into official CAD order using calibrated per-finger perms."""
+        if not self.sensor_perm_by_finger:
+            return vec_sdk_115
+        out = vec_sdk_115.copy()
+        for f_idx, finger in enumerate(FINGERS):
+            perm = self.sensor_perm_by_finger.get(finger)
+            if perm is not None:
+                s0, s1 = FINGER_SPLITS[f_idx]
+                out[s0:s1] = vec_sdk_115[s0:s1][perm]
+        return out
+
+    def _effective_thresholds(self) -> tuple[np.ndarray | float, np.ndarray | float]:
+        on = self.threshold_on_115 if self.threshold_on_115 is not None else self.threshold_on
+        off = self.threshold_off_115 if self.threshold_off_115 is not None else self.threshold_off
+        return on, off
+
+    def set_thresholds(
+        self,
+        *,
+        on: float | Sequence[float],
+        off: float | Sequence[float],
+    ) -> dict[str, Any]:
+        if isinstance(on, Sequence) and not isinstance(on, (str, bytes)):
+            on_arr = np.asarray(on, dtype=np.float32).reshape(-1)
+            off_arr = np.asarray(off, dtype=np.float32).reshape(-1)
+            if on_arr.shape != (115,) or off_arr.shape != (115,):
+                raise ValueError("Per-taxel thresholds must have length 115")
+            if np.any(off_arr >= on_arr):
+                raise ValueError("Every threshold_off must be strictly less than threshold_on")
+            self.threshold_on_115 = on_arr
+            self.threshold_off_115 = off_arr
+            self.threshold_on = round(float(np.median(on_arr)), 1)
+            self.threshold_off = round(float(np.median(off_arr)), 1)
+            return {
+                "mode": "per_taxel",
+                "threshold_on": self.threshold_on,
+                "threshold_off": self.threshold_off,
+            }
+        on_f = float(on)
+        off_f = float(off)
+        if not (math.isfinite(on_f) and math.isfinite(off_f)) or off_f >= on_f:
+            raise ValueError("threshold_off must be strictly less than threshold_on")
+        self.threshold_on = on_f
+        self.threshold_off = off_f
+        self.threshold_on_115 = None
+        self.threshold_off_115 = None
+        return {"mode": "scalar", "threshold_on": on_f, "threshold_off": off_f}
 
     def _read_system_resources(self) -> dict[str, Any]:
         """Lightweight /proc resource snapshot (no external psutil dependency required)."""
@@ -189,10 +354,19 @@ class LiveRevo3Manager:
             "bus_io_p50_ms": round(float(np.percentile(bus_arr, 50)), 2),
             "bus_io_p95_ms": round(float(np.percentile(bus_arr, 95)), 2),
             "bus_io_max_ms": round(float(bus_arr.max()), 2),
+            "actual_hz": round(float(self._actual_hz), 1),
             "mode": self.mode,
             "sdk_backend": self.sdk_backend if self.mode == "hardware" else None,
+            "port": self.port if self.mode == "hardware" else None,
+            "baudrate": self.baudrate if self.mode == "hardware" else None,
+            "slave_id": self.slave_id if self.mode == "hardware" else None,
+            "profile_name": self.profile_name,
+            "tail_file": str(self.tail_path.name) if (self.mode == "tail" and self.tail_path) else None,
+            "tail_path": str(self.tail_path) if (self.mode == "tail" and self.tail_path) else None,
+            "tail_frames": self._tail_frame_count if self.mode == "tail" else 0,
             "connected": self.connected,
             "baseline_active": self.baseline_mean_115 is not None,
+            "per_taxel_thresholds": self.threshold_on_115 is not None,
             "sensor_map_fingers": sorted(self.sensor_perm_by_finger.keys()),
             "recording": self.recording,
             "recorded_frames": self._record_frames,
@@ -200,7 +374,7 @@ class LiveRevo3Manager:
         }
 
     def apply_sensor_map(self, finger: str, sdk_channel_ids_1based: list[int]) -> None:
-        """Apply a verified 1-based official->SDK channel permutation for live readout."""
+        """Apply a verified 1-based official->SDK channel permutation (output-layer only; never mutates raw buffer)."""
         if finger not in FINGERS:
             raise ValueError(f"Unknown finger: {finger}")
         n = FINGER_TIP_COUNTS[finger]
@@ -210,19 +384,22 @@ class LiveRevo3Manager:
         self.sensor_perm_by_finger[finger] = [x - 1 for x in ch]
 
     async def capture_baseline(self, num_frames: int = 20) -> dict[str, Any]:
-        """Capture unloaded per-taxel mean & std over N frames for baseline-subtracted hysteresis."""
+        """Capture unloaded per-taxel mean & std in UNPERMUTED raw SDK order over N frames."""
         n_req = max(5, min(int(num_frames), 100))
         samples: list[np.ndarray] = []
         for _ in range(n_req):
-            frame = await self.sample_frame()
-            samples.append(np.asarray(frame["touch_raw_115"], dtype=np.float64))
+            await self.sample_frame()
+            if self._recent_raw_115:
+                samples.append(np.asarray(self._recent_raw_115[-1], dtype=np.float64))
             await asyncio.sleep(min(0.05, 1.0 / max(self.rate_hz, 5.0)))
+        if not samples:
+            raise RuntimeError("未能采集到有效触觉帧")
         arr = np.stack(samples, axis=0)
         self.baseline_mean_115 = arr.mean(axis=0).astype(np.float32)
         self.baseline_std_115 = np.maximum(arr.std(axis=0), 1.0).astype(np.float32)
         self._prev_bits = np.zeros(115, dtype=np.float32)
         return {
-            "frames": n_req,
+            "frames": len(samples),
             "baseline_mean_min": round(float(self.baseline_mean_115.min()), 2),
             "baseline_mean_max": round(float(self.baseline_mean_115.max()), 2),
             "baseline_std_median": round(float(np.median(self.baseline_std_115)), 2),
@@ -238,14 +415,13 @@ class LiveRevo3Manager:
         return {"baseline_active": False}
 
     def get_recent_finger_peak(self, finger: str, window_frames: int = 20) -> dict[str, Any]:
-        """Return peak baseline-subtracted SDK vector for one finger over recent live frames."""
+        """Return peak baseline-subtracted UNPERMUTED SDK vector for one finger over recent live frames."""
         if finger not in FINGERS:
             raise ValueError(f"Unknown finger: {finger}")
         if not self._recent_raw_115:
             raise RuntimeError("No live frames buffered yet; open Live Console or sample a frame first.")
-        splits = [0, 31, 52, 73, 94, 115]
         f_idx = FINGERS.index(finger)
-        s0, s1 = splits[f_idx], splits[f_idx + 1]
+        s0, s1 = FINGER_SPLITS[f_idx]
         buf = np.stack(list(self._recent_raw_115)[-max(1, int(window_frames)) :], axis=0)[:, s0:s1]
         if self.baseline_mean_115 is not None:
             delta = buf - self.baseline_mean_115[None, s0:s1]
@@ -253,7 +429,6 @@ class LiveRevo3Manager:
         else:
             delta = buf
             b_std = np.maximum(buf.std(axis=0), 1.0)
-        # Pick the frame with highest total positive activation in window
         best_i = int(np.argmax(np.maximum(delta, 0.0).sum(axis=1)))
         peak_vec = np.maximum(delta[best_i], 0.0)
         return {
@@ -288,16 +463,26 @@ class LiveRevo3Manager:
             "runtime_config": {
                 "mode": self.mode,
                 "sdk_backend": self.sdk_backend if self.mode == "hardware" else None,
+                "hardware_profile": {"name": self.profile_name, "path": self.profile_path},
                 "object": object_name,
                 "grasp": {"object": object_name, "scale": 1.0},
                 "note": note,
                 "port": self.port,
                 "baudrate": self.baudrate,
                 "slave_id": self.slave_id,
+                "velocity_source": "causal_linreg_35ms" if self.mode == "hardware" else self.mode,
                 "touch_threshold_on": self.threshold_on,
                 "touch_threshold_off": self.threshold_off,
                 "touch_baseline_subtracted": self.baseline_mean_115 is not None,
                 "joint_order": list(DEFAULT_POLICY_JOINT_ORDER),
+                "sensor_map": {
+                    "fingers": {
+                        f: {"sdk_channel_ids_by_official_sensor_id": [i + 1 for i in perm]}
+                        for f, perm in self.sensor_perm_by_finger.items()
+                    }
+                }
+                if self.sensor_perm_by_finger
+                else None,
             },
             "trial": {
                 "trial_id": time.time_ns(),
@@ -345,36 +530,431 @@ class LiveRevo3Manager:
             self._record_fh.flush()
         return ev
 
+    async def read_device_health_snapshot(self) -> dict[str, Any]:
+        """Strictly read-only hardware diagnostics snapshot (firmware, limits, temps, fault codes, touch mode)."""
+        async with self._sample_lock:
+            base = {
+                "mode": self.mode,
+                "sdk_backend": self.sdk_backend if self.mode == "hardware" else None,
+                "port": self.port,
+                "baudrate": self.baudrate,
+                "slave_id": self.slave_id,
+                "profile_name": self.profile_name,
+                "flipped_joints": [SDK_JOINT_ORDER[i] for i in range(21) if float(self.sdk_scale[i]) < 0],
+                "nonzero_offsets_deg": {
+                    SDK_JOINT_ORDER[i]: round(math.degrees(float(self.sdk_offset_rad[i])), 2)
+                    for i in range(21)
+                    if abs(float(self.sdk_offset_rad[i])) > 1e-5
+                },
+                "read_only": True,
+            }
+            if self.mode != "hardware" or self._hw_client is None:
+                return {
+                    **base,
+                    "ok": True,
+                    "note": "当前非真机串口模式（模拟或 Live-Tail），仅展示配置摘要。",
+                    "max_temp_c": 39.0 if self.mode == "mock" else None,
+                    "error_joints": [],
+                    "collision_active": False,
+                }
+
+            client = self._hw_client
+            warnings: list[str] = []
+            details: dict[str, Any] = {}
+
+            # Firmware / device info
+            for fn_name in ("get_device_info", "revo3_get_device_info"):
+                fn = getattr(client, fn_name, None)
+                if fn is not None:
+                    try:
+                        details["device_info"] = str(await fn(self.slave_id))
+                        break
+                    except Exception as exc:
+                        warnings.append(f"device_info 读取失败: {exc}")
+
+            # Motor status (errors + collision)
+            try:
+                status = await self._hw_api("v3_get_motor_status_data", "revo3_get_motor_status_data")(self.slave_id)
+                errs = list(getattr(status, "error_codes", None) or getattr(status, "motor_error_codes", None) or [0] * 21)
+                details["error_joints"] = [
+                    {"motor": f"M{i}", "joint": SDK_JOINT_ORDER[i], "code": int(c)}
+                    for i, c in enumerate(errs[:21])
+                    if int(c) != 0
+                ]
+                if details["error_joints"]:
+                    warnings.append(f"检出 {len(details['error_joints'])} 个电机存在非零故障码")
+                details["collision_active"] = bool(getattr(status, "collision_active", False))
+                if details["collision_active"]:
+                    warnings.append("碰撞保护锁存处于激活状态")
+            except Exception as exc:
+                warnings.append(f"电机状态读取失败: {exc}")
+
+            # Temperatures
+            temp_fn = getattr(
+                client,
+                "revo3_get_all_motor_temperatures" if self.sdk_backend == "revo3" else "v3_get_all_motor_temperatures",
+                None,
+            )
+            if temp_fn is not None:
+                try:
+                    t_arr = [float(x) for x in await temp_fn(self.slave_id)]
+                    details["max_temp_c"] = round(max(t_arr), 1) if t_arr else None
+                    details["min_temp_c"] = round(min(t_arr), 1) if t_arr else None
+                    if t_arr and max(t_arr) >= 55.0:
+                        warnings.append(f"最高电机温度偏高 ({max(t_arr):.1f}°C >= 55°C)")
+                except Exception as exc:
+                    warnings.append(f"温度读取失败: {exc}")
+
+            # Touch modules + revo3 Pressure/Force check
+            enabled_fn = getattr(
+                client,
+                "revo3_get_all_touch_modules_enabled" if self.sdk_backend == "revo3" else "v3_get_all_touch_modules_enabled",
+                None,
+            )
+            if enabled_fn is not None:
+                try:
+                    mask = int(await enabled_fn(self.slave_id))
+                    details["touch_enabled_mask_hex"] = f"0x{mask:03x}"
+                    missing = [m for m in FINGERTIP_MODULE_IDS if not (mask & (1 << m))]
+                    if missing:
+                        warnings.append(f"指尖触觉模组未启用: {missing}")
+                except Exception as exc:
+                    warnings.append(f"触觉使能掩码读取失败: {exc}")
+
+            if self.sdk_backend == "revo3":
+                vendor_fn = getattr(client, "revo3_get_touch_vendor", None)
+                if vendor_fn is not None:
+                    try:
+                        vendor = await vendor_fn(self.slave_id)
+                        details["touch_vendor"] = str(vendor)
+                        expected = getattr(getattr(self._hw_sdk, "TouchVendor", None), "Pressure", None)
+                        if expected is not None and vendor != expected:
+                            warnings.append(f"触觉厂商类型为 {vendor}，策略要求 TouchVendor.Pressure")
+                    except Exception as exc:
+                        warnings.append(f"触觉厂商校验失败: {exc}")
+                val_fn = getattr(client, "revo3_get_touch_module_value_type", None)
+                if val_fn is not None:
+                    try:
+                        vt = await val_fn(self.slave_id)
+                        details["touch_value_type"] = str(vt)
+                        try:
+                            vt_int = int(vt)
+                        except Exception:
+                            vt_int = -1
+                        if vt_int != 2 and "Force" not in str(vt):
+                            warnings.append(f"触觉数值类型为 {vt}，要求 Force (2)")
+                    except Exception as exc:
+                        warnings.append(f"触觉数值类型读取失败: {exc}")
+
+            return {**base, **details, "warnings": warnings, "ok": len(warnings) == 0}
+
+    def _reset_stream_buffers(self, *, clear_baseline: bool = True) -> None:
+        self._recent_raw_115.clear()
+        self._prev_bits = np.zeros(115, dtype=np.float32)
+        self._vel_estimator.reset()
+        self._last_sample_mono = None
+        if clear_baseline:
+            self.baseline_mean_115 = None
+            self.baseline_std_115 = None
+
+    def _resolve_latest_tail_file(self) -> Path | None:
+        cands: list[Path] = []
+        for root in self._tail_search_dirs:
+            if not root.exists():
+                continue
+            if root.is_file() and root.suffix == ".jsonl":
+                cands.append(root)
+                continue
+            try:
+                for p in root.rglob("*.jsonl"):
+                    if any(part in (".git", "sim", "real2sim_replay", "__pycache__") for part in p.parts):
+                        continue
+                    if p.name in ("memory.jsonl", "stage2_supervised_memory.jsonl"):
+                        continue
+                    if p.stat().st_size >= 128:
+                        cands.append(p)
+            except OSError:
+                continue
+        if not cands:
+            return None
+        cands.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        return cands[0]
+
+    def _init_tail_file(self, path: Path) -> None:
+        self.tail_path = path.resolve()
+        st = self.tail_path.stat()
+        self._tail_inode = st.st_ino
+        self._tail_offset = 0
+        self._tail_s2p_perm = list(self._sdk_to_policy_perm)
+        self._tail_touch_offsets = {}
+        self._tail_sensor_perm = None
+        self._tail_frame_count = 0
+        self._tail_last_payload = None
+        self._tail_last_frame_mono = time.monotonic()
+
+        # Scan existing file once to read header/init metadata and jump to the latest recorded frame
+        last_frame_row: dict[str, Any] | None = None
+        with self.tail_path.open("rb") as fh:
+            for raw_line in fh:
+                if not raw_line.strip():
+                    continue
+                try:
+                    row = json.loads(raw_line.decode("utf-8", errors="replace"))
+                except Exception:
+                    continue
+                self._ingest_tail_meta(row)
+                if row.get("record_type") == "frame":
+                    last_frame_row = row
+                    self._tail_frame_count += 1
+            self._tail_offset = fh.tell()
+
+        if last_frame_row is not None:
+            self._tail_last_payload = self._build_tail_frame_payload(last_frame_row)
+
+    def _ingest_tail_meta(self, row: dict[str, Any]) -> None:
+        if row.get("record_type") == "initialization":
+            stage = row.get("stage")
+            det = row.get("details") or {}
+            if stage == "device_joint_limits":
+                s_ord = det.get("sdk_joint_order")
+                p_ord = det.get("policy_joint_order") or DEFAULT_POLICY_JOINT_ORDER
+                if isinstance(s_ord, list) and len(s_ord) == 21:
+                    s_map = {n: i for i, n in enumerate(s_ord)}
+                    if all(n in s_map for n in p_ord):
+                        self._tail_s2p_perm = [s_map[n] for n in p_ord]
+            elif stage == "touch_baseline":
+                offs = det.get("all_touch_modules_offset_sdk")
+                if isinstance(offs, dict):
+                    self._tail_touch_offsets = {str(k): [float(x) for x in v] for k, v in offs.items() if isinstance(v, list)}
+                ch_by_mod = det.get("sdk_channel_ids_by_module")
+                if isinstance(ch_by_mod, list) and len(ch_by_mod) == len(FINGERS):
+                    perm_map: dict[str, list[int]] = {}
+                    ok = True
+                    for f, ch in zip(FINGERS, ch_by_mod):
+                        n_exp = FINGER_TIP_COUNTS[f]
+                        if isinstance(ch, list) and len(ch) == n_exp and sorted(int(x) for x in ch) == list(range(1, n_exp + 1)):
+                            perm_map[f] = [int(x) - 1 for x in ch]
+                        else:
+                            ok = False
+                            break
+                    if ok:
+                        self._tail_sensor_perm = perm_map
+
+    def _build_tail_frame_payload(self, row: dict[str, Any]) -> dict[str, Any]:
+        q_pol = np.asarray(row.get("measured_policy_pos_rad") or [0.0] * 21, dtype=np.float32)
+        target_pol = np.asarray(row.get("policy_target_rad") or q_pol, dtype=np.float32)
+        mi = row.get("model_inputs") or {}
+        dq_pol = np.asarray(
+            mi.get("measured_velocity_rad_s") or row.get("measured_policy_vel_rad_s") or [0.0] * 21,
+            dtype=np.float32,
+        )
+        mt = row.get("motor_telemetry") or {}
+        cur_sdk = mt.get("current_sdk_ma") or mt.get("currents_ma") or [0.0] * 21
+        cur_pol = np.asarray([float(cur_sdk[i]) for i in self._tail_s2p_perm], dtype=np.float32)
+        temps_sdk = mt.get("temperatures_c") or mt.get("motor_temperatures_c")
+        if isinstance(temps_sdk, list) and len(temps_sdk) == 21:
+            temps_pol = [round(float(temps_sdk[i]), 1) for i in self._tail_s2p_perm]
+        else:
+            temps_pol = [None] * 21
+
+        # Extract 115-ch raw ADC & bits
+        mods = row.get("touch_modules_sdk_order") or row.get("all_touch_modules_sdk_order") or {}
+        raw_parts = []
+        for f in FINGERS:
+            mid = str(FINGER_TIP_MODULE_ID[f])
+            vals = mods.get(mid) if isinstance(mods, dict) else None
+            if vals is None and isinstance(mods, dict):
+                vals = mods.get(int(mid))
+            if isinstance(vals, list) and len(vals) == FINGER_TIP_COUNTS[f]:
+                arr = np.asarray(vals, dtype=np.float32)
+                if self._tail_sensor_perm and f in self._tail_sensor_perm:
+                    arr = arr[self._tail_sensor_perm[f]]
+                raw_parts.append(arr)
+            else:
+                raw_parts.append(np.zeros(FINGER_TIP_COUNTS[f], dtype=np.float32))
+        touch_raw = np.concatenate(raw_parts, axis=0)
+        bits_src = mi.get("student_tactile_frame") or row.get("touch_bits_115") or [0] * 115
+        bits = [int(float(b) > 0.5) for b in bits_src[:115]]
+
+        # Palm & 5 finger-pad peak delta
+        all_mods = row.get("all_touch_modules_sdk_order") or {}
+        palm_pads: dict[str, float] = {}
+        if isinstance(all_mods, dict):
+            for name, mid in PALM_PAD_MODULES:
+                vals = all_mods.get(mid) or all_mods.get(int(mid))
+                if isinstance(vals, list) and vals:
+                    off = self._tail_touch_offsets.get(mid)
+                    if off and len(off) == len(vals):
+                        peak = max(float(v) - float(o) for v, o in zip(vals, off))
+                    else:
+                        peak = max(float(v) for v in vals)
+                    palm_pads[name] = round(peak, 1)
+
+        diag = row.get("diagnostics") or {}
+        aw_joints = diag.get("anti_windup_clamped_joints") or []
+        err_codes = mt.get("motor_error_code") or []
+        nonzero_err = sum(1 for x in err_codes if int(x) != 0) if isinstance(err_codes, list) else 0
+        collision = bool(mt.get("collision_active", False))
+
+        fk = self.hand_model.fk_skeleton_and_taxels(q_pol, DEFAULT_POLICY_JOINT_ORDER)
+        fk_target = self.hand_model.fk_skeleton_and_taxels(target_pol, DEFAULT_POLICY_JOINT_ORDER)
+        lag_ms = float(row.get("loop_lag_s", 0.0)) * 1000.0
+        self._bus_ms_history.append(lag_ms)
+        if len(self._bus_ms_history) > 300:
+            self._bus_ms_history = self._bus_ms_history[-300:]
+
+        return {
+            "seq": self._frame_seq,
+            "elapsed_s": round(time.monotonic() - self._t0, 3),
+            "mode": "tail",
+            "tail_frame": int(row.get("frame", self._tail_frame_count)),
+            "q_deg": np.round(np.rad2deg(q_pol), 2).tolist(),
+            "target_deg": np.round(np.rad2deg(target_pol), 2).tolist(),
+            "err_deg": np.round(np.rad2deg(target_pol - q_pol), 2).tolist(),
+            "dq_rad_s": np.round(dq_pol, 3).tolist(),
+            "current_ma": np.round(cur_pol, 1).tolist(),
+            "temp_c": temps_pol,
+            "touch_raw_115": np.round(touch_raw, 1).tolist(),
+            "touch_delta_115": np.round(touch_raw, 1).tolist(),
+            "touch_bits_115": bits,
+            "palm_pads_delta": palm_pads,
+            "anti_windup_clamped": aw_joints if isinstance(aw_joints, list) else [],
+            "motor_error_count": nonzero_err,
+            "collision_active": collision,
+            "fk": fk,
+            "fk_target": fk_target,
+            "resources": self._read_system_resources(),
+        }
+
+    def _poll_tail_frame(self) -> dict[str, Any]:
+        # If no explicit file or file not yet created, search latest
+        if self.tail_path is None or not self.tail_path.exists():
+            cand = self._resolve_latest_tail_file()
+            if cand is not None:
+                self._init_tail_file(cand)
+        else:
+            st = self.tail_path.stat()
+            if st.st_ino != self._tail_inode or st.st_size < self._tail_offset:
+                self._init_tail_file(self.tail_path)
+            elif st.st_size > self._tail_offset:
+                last_row = None
+                with self.tail_path.open("rb") as fh:
+                    fh.seek(self._tail_offset)
+                    for raw_line in fh:
+                        if not raw_line.endswith(b"\n"):
+                            break  # partial write in progress; wait for newline
+                        self._tail_offset = fh.tell()
+                        try:
+                            row = json.loads(raw_line.decode("utf-8", errors="replace"))
+                        except Exception:
+                            continue
+                        self._ingest_tail_meta(row)
+                        if row.get("record_type") == "frame":
+                            last_row = row
+                            self._tail_frame_count += 1
+                if last_row is not None:
+                    self._tail_last_frame_mono = time.monotonic()
+                    self._tail_last_payload = self._build_tail_frame_payload(last_row)
+
+        if self._tail_last_payload is not None:
+            payload = dict(self._tail_last_payload)
+            payload["seq"] = self._frame_seq
+            payload["tail_idle_s"] = round(max(0.0, time.monotonic() - self._tail_last_frame_mono), 2)
+            payload["resources"] = self._read_system_resources()
+            return payload
+
+        # Waiting cleanly for first frame
+        zeros = np.zeros(21, dtype=np.float32)
+        fk = self.hand_model.fk_skeleton_and_taxels(zeros, DEFAULT_POLICY_JOINT_ORDER)
+        return {
+            "seq": self._frame_seq,
+            "elapsed_s": round(time.monotonic() - self._t0, 3),
+            "mode": "tail",
+            "tail_waiting": True,
+            "q_deg": [0.0] * 21,
+            "target_deg": [0.0] * 21,
+            "err_deg": [0.0] * 21,
+            "dq_rad_s": [0.0] * 21,
+            "current_ma": [0.0] * 21,
+            "temp_c": [None] * 21,
+            "touch_raw_115": [0.0] * 115,
+            "touch_delta_115": [0.0] * 115,
+            "touch_bits_115": [0] * 115,
+            "palm_pads_delta": {},
+            "anti_windup_clamped": [],
+            "motor_error_count": 0,
+            "collision_active": False,
+            "fk": fk,
+            "fk_target": fk,
+            "resources": self._read_system_resources(),
+        }
+
     async def switch_mode(
         self,
         mode: str,
         *,
         port: str | None = None,
-        slave_id: int = 126,
+        slave_id: int = 127,
         baudrate: int = 5000000,
-        backend: str = "stark",
+        backend: str = "revo3",
+        profile_path: str | None = None,
+        tail_path: str | None = None,
+        tail_search_dirs: Sequence[Path] | None = None,
     ) -> dict[str, Any]:
-        """Switch between Mock Simulator and real Revo3 U21T hardware via bc-stark-sdk / bc-revo3-sdk."""
+        """Switch between Mock Simulator, real Revo3 U21T hardware, and Live-Tail JSONL mode."""
         async with self._sample_lock:
+            if profile_path is not None:
+                try:
+                    self.apply_profile_yaml(Path(profile_path) if profile_path else None)
+                except Exception as exc:
+                    return {"mode": self.mode, "connected": False, "error": f"Profile 加载失败: {exc}"}
+
             if mode == "mock":
                 await self._close_hardware_client()
                 self._hw_sdk = None
                 self.mode = "mock"
                 self.connected = True
                 self.port = None
-                self._prev_bits = np.zeros(115, dtype=np.float32)
+                self.tail_path = None
+                self._reset_stream_buffers(clear_baseline=True)
                 return {"mode": "mock", "connected": True, "message": "已切换至内置 Revo3 U21T 模拟演示源"}
+
+            if mode == "tail":
+                await self._close_hardware_client()
+                self._hw_sdk = None
+                self.mode = "tail"
+                self.connected = True
+                self.port = None
+                self._reset_stream_buffers(clear_baseline=True)
+                self._tail_search_dirs = [Path(d) for d in (tail_search_dirs or [self.recordings_dir])]
+                self.tail_path = None
+                self._tail_last_payload = None
+                if tail_path:
+                    tp = Path(tail_path).expanduser().resolve()
+                    if not tp.exists():
+                        return {"mode": "tail", "connected": False, "error": f"指定跟踪日志不存在: {tp}"}
+                    self._init_tail_file(tp)
+                else:
+                    latest = self._resolve_latest_tail_file()
+                    if latest is not None:
+                        self._init_tail_file(latest)
+                return {
+                    "mode": "tail",
+                    "connected": True,
+                    "tail_path": str(self.tail_path) if self.tail_path else None,
+                    "message": (
+                        f"Live-Tail 已挂接：{self.tail_path.name}（只读跟踪，不占用 RS485 串口）"
+                        if self.tail_path
+                        else "Live-Tail 已就绪，等待新策略日志写入..."
+                    ),
+                }
 
             if mode == "hardware":
                 await self._close_hardware_client()
                 try:
                     resolved_backend, sdk = _load_hardware_sdk(backend)
                 except Exception as exc:
-                    return {
-                        "mode": self.mode,
-                        "connected": False,
-                        "error": str(exc),
-                    }
+                    return {"mode": self.mode, "connected": False, "error": str(exc)}
 
                 client = None
                 try:
@@ -385,7 +965,7 @@ class LiveRevo3Manager:
                     target_slave = int(slave_id)
 
                     if resolved_backend == "revo3" and not target_port:
-                        raise ValueError("bc_revo3_sdk 后端需要显式填写串口路径（如 /dev/ttyUSB0）。")
+                        raise ValueError("bc_revo3_sdk 后端需要显式填写串口路径（如 /dev/ttyUSB0 或 /dev/serial/by-id/...）。")
 
                     if not target_port:
                         detected = await sdk.auto_detect_modbus_revo3()
@@ -405,11 +985,29 @@ class LiveRevo3Manager:
                     baud_enum = _resolve_baudrate_enum(sdk, target_baud)
                     client = await sdk.modbus_open(str(target_port), baud_enum)
 
-                    # Validate touch modules enabled (read-only check; never silently reset pressure baseline)
                     self._hw_sdk = sdk
                     self._hw_client = client
                     self.sdk_backend = resolved_backend
                     self.slave_id = int(target_slave)
+
+                    warnings: list[str] = []
+                    # Read-only touch vendor & Force mode verification for bc_revo3_sdk
+                    if resolved_backend == "revo3":
+                        vendor_fn = getattr(client, "revo3_get_touch_vendor", None)
+                        if vendor_fn is not None:
+                            vendor = await vendor_fn(self.slave_id)
+                            expected_v = getattr(getattr(sdk, "TouchVendor", None), "Pressure", None)
+                            if expected_v is not None and vendor != expected_v:
+                                warnings.append(f"触觉模组厂商={vendor}（需 TouchVendor.Pressure）")
+                        val_fn = getattr(client, "revo3_get_touch_module_value_type", None)
+                        if val_fn is not None:
+                            vt = await val_fn(self.slave_id)
+                            try:
+                                vt_int = int(vt)
+                            except Exception:
+                                vt_int = -1
+                            if vt_int != 2 and "Force" not in str(vt):
+                                warnings.append(f"触觉数值类型={vt}（需 Force/2，请在运行脚本或固件侧切换）")
 
                     enabled_fn_name = (
                         "revo3_get_all_touch_modules_enabled"
@@ -417,21 +1015,21 @@ class LiveRevo3Manager:
                         else "v3_get_all_touch_modules_enabled"
                     )
                     enabled_fn = getattr(client, enabled_fn_name, None)
-                    touch_warning = None
                     if enabled_fn is not None:
                         enabled_mask = int(await enabled_fn(self.slave_id))
                         req_mask = sum(1 << mid for mid in FINGERTIP_MODULE_IDS)
                         missing = [m for m in FINGERTIP_MODULE_IDS if (req_mask & ~enabled_mask) & (1 << m)]
                         if missing:
-                            touch_warning = f"指尖触觉模组 {missing} 当前未启用（enabled_mask=0x{enabled_mask:x}）"
+                            warnings.append(f"指尖触觉模组 {missing} 未启用 (mask=0x{enabled_mask:x})")
 
                     self.mode = "hardware"
                     self.connected = True
                     self.port = str(target_port)
                     self.baudrate = int(target_baud)
+                    self.tail_path = None
                     self._last_temps_sdk = np.full(21, np.nan, dtype=np.float32)
                     self._last_temp_poll_t = 0.0
-                    self._prev_bits = np.zeros(115, dtype=np.float32)
+                    self._reset_stream_buffers(clear_baseline=True)
                     out: dict[str, Any] = {
                         "mode": "hardware",
                         "sdk_backend": resolved_backend,
@@ -439,9 +1037,10 @@ class LiveRevo3Manager:
                         "port": self.port,
                         "baudrate": self.baudrate,
                         "slave_id": self.slave_id,
+                        "profile_name": self.profile_name,
                     }
-                    if touch_warning:
-                        out["warning"] = touch_warning
+                    if warnings:
+                        out["warning"] = "；".join(warnings)
                     return out
                 except Exception as exc:
                     self._hw_client = client
@@ -452,16 +1051,29 @@ class LiveRevo3Manager:
 
             raise ValueError(f"Unknown mode: {mode}")
 
-    async def _sample_hardware_frame(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict[str, list[float]], np.ndarray]:
-        """Read one 21-DoF motor + 115-taxel fingertip snapshot from real SDK."""
+    async def _sample_hardware_frame(
+        self,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict[str, list[float]], np.ndarray]:
+        """Read one 21-DoF motor + UNPERMUTED 115-taxel fingertip snapshot from real SDK."""
         status = await self._hw_api("v3_get_motor_status_data", "revo3_get_motor_status_data")(self.slave_id)
-        q_sdk = np.asarray(status.positions, dtype=np.float32).reshape(-1) * DEG_TO_RAD
-        dq_sdk = np.asarray(status.velocities, dtype=np.float32).reshape(-1) * RPM_TO_RAD_S
+        t_read_ns = time.monotonic_ns()
+        q_sdk_raw = np.asarray(status.positions, dtype=np.float32).reshape(-1) * DEG_TO_RAD
         cur_sdk = np.asarray(status.currents, dtype=np.float32).reshape(-1)
-        if q_sdk.shape != (21,) or dq_sdk.shape != (21,) or cur_sdk.shape != (21,):
+        if q_sdk_raw.shape != (21,) or cur_sdk.shape != (21,):
             raise RuntimeError(
-                f"Unexpected SDK motor telemetry shape: pos={q_sdk.shape}, vel={dq_sdk.shape}, cur={cur_sdk.shape}"
+                f"Unexpected SDK motor telemetry shape: pos={q_sdk_raw.shape}, cur={cur_sdk.shape}"
             )
+        err_codes = getattr(status, "error_codes", None) or getattr(status, "motor_error_codes", None)
+        if err_codes is not None and len(err_codes) == 21:
+            self._last_errors_sdk = [int(x) for x in err_codes]
+        self._last_collision_active = bool(getattr(status, "collision_active", False))
+
+        # Apply Revo3Profile sim2real_joint_offset and sim2real_joint_scale BEFORE permuting to policy order
+        q_sdk_aligned = (q_sdk_raw - self.sdk_offset_rad) / self.sdk_scale
+        perm = self._sdk_to_policy_perm
+        q_pol = q_sdk_aligned[perm]
+        # Causal sliding-window OLS velocity replaces corrupt SDK velocity register
+        dq_pol = self._vel_estimator.push(t_read_ns, q_pol)
 
         # Throttled temperature poll (~1 Hz) so we don't add RS485 overhead every 20 Hz tick
         now_t = time.monotonic()
@@ -494,6 +1106,7 @@ class LiveRevo3Manager:
                 vals = np.asarray(await mod_fn(self.slave_id, mid), dtype=np.float32).reshape(-1)
                 touch_modules[str(mid)] = [float(v) for v in vals]
 
+        # Keep touch_raw_sdk_115 STRICTLY UNPERMUTED so baseline subtraction and calibration stay channel-pure
         raw_parts: list[np.ndarray] = []
         for finger in FINGERS:
             mid = str(FINGER_TIP_MODULE_ID[finger])
@@ -503,34 +1116,42 @@ class LiveRevo3Manager:
                 raise RuntimeError(f"Touch module {mid} ({finger}) returned {arr.shape[0]} values, expected {expected}")
             if not np.isfinite(arr).all():
                 raise RuntimeError(f"Touch module {mid} ({finger}) contains non-finite values")
-            perm = self.sensor_perm_by_finger.get(finger)
-            if perm is not None:
-                arr = arr[perm]
             raw_parts.append(arr)
-        touch_raw = np.concatenate(raw_parts, axis=0)
+        touch_raw_sdk_115 = np.concatenate(raw_parts, axis=0)
 
-        perm = self._sdk_to_policy_perm
-        return q_sdk[perm], dq_sdk[perm], cur_sdk[perm], self._last_temps_sdk[perm], touch_modules, touch_raw
+        return q_pol, dq_pol, cur_sdk[perm], self._last_temps_sdk[perm], touch_modules, touch_raw_sdk_115
 
     async def sample_frame(self) -> dict[str, Any]:
         """Acquire one live frame (21 DoF + 115 tip tactile + FK + system health)."""
         async with self._sample_lock:
-            t_start = time.monotonic_ns()
-            elapsed = time.monotonic() - self._t0
+            now_mono = time.monotonic()
+            if self._last_sample_mono is not None:
+                dt_obs = now_mono - self._last_sample_mono
+                if 0.002 <= dt_obs <= 5.0:
+                    inst_hz = 1.0 / dt_obs
+                    self._actual_hz = 0.8 * self._actual_hz + 0.2 * inst_hz
+            self._last_sample_mono = now_mono
+
             self._frame_seq += 1
+            if self.mode == "tail":
+                payload = self._poll_tail_frame()
+                self._last_frame = payload
+                return payload
+
+            t_start = time.monotonic_ns()
+            elapsed = now_mono - self._t0
 
             if self.mode == "hardware" and self._hw_client is not None:
-                q_pol, dq_pol, cur_pol, temps_pol, touch_modules, touch_raw = await self._sample_hardware_frame()
+                q_pol, dq_pol, cur_pol, temps_pol, touch_modules, touch_raw_sdk = await self._sample_hardware_frame()
                 target_pol = q_pol.copy()
             else:
-                # Built-in realistic Revo3 U21T mock stream simulating dynamic in-hand gait + silicone PSF contact
                 phase = elapsed * 1.4
                 base_q = np.array(
                     [
-                        -0.15, 0.16, 0.02, 0.15, 1.48,  # MPRs + thumb_CMP
-                        1.12, 1.18, 0.96, 1.02, 1.32,   # MCPs + thumb_CMR
-                        0.22, 0.30, 0.18, 0.20, 0.42,   # PIPs + thumb_MCP
-                        0.06, 0.08, 0.12, 0.08, 0.12, 0.05,  # DIPs + thumb_PIP/DIP
+                        -0.15, 0.16, 0.02, 0.15, 1.48,
+                        1.12, 1.18, 0.96, 1.02, 1.32,
+                        0.22, 0.30, 0.18, 0.20, 0.42,
+                        0.06, 0.08, 0.12, 0.08, 0.12, 0.05,
                     ],
                     dtype=np.float32,
                 )
@@ -560,7 +1181,7 @@ class LiveRevo3Manager:
                     vals = amp * np.exp(-0.5 * d2 / (2.4 ** 2)) + np.random.uniform(2.0, 14.0, size=len(uv))
                     touch_modules[str(FINGER_TIP_MODULE_ID[finger])] = np.round(vals, 1).tolist()
                     raw_parts.append(vals.astype(np.float32))
-                touch_raw = np.concatenate(raw_parts, axis=0)
+                touch_raw_sdk = np.concatenate(raw_parts, axis=0)
 
             t_end = time.monotonic_ns()
             bus_ms = (t_end - t_start) * 1e-6 + (1.2 if self.mode == "mock" else 0.0)
@@ -569,14 +1190,19 @@ class LiveRevo3Manager:
             if len(self._bus_ms_history) > 300:
                 self._bus_ms_history = self._bus_ms_history[-300:]
 
-            self._recent_raw_115.append(touch_raw.copy())
+            # Store UNPERMUTED raw SDK vector for calibration & baseline
+            self._recent_raw_115.append(touch_raw_sdk.copy())
 
-            # Baseline-subtracted hysteresis binarization when baseline is calibrated
-            touch_signal = touch_raw - self.baseline_mean_115 if self.baseline_mean_115 is not None else touch_raw
+            # Baseline subtraction happens in raw SDK order; sensor_perm is applied ONLY to display & binarized outputs
+            delta_sdk = touch_raw_sdk - self.baseline_mean_115 if self.baseline_mean_115 is not None else touch_raw_sdk
+            touch_raw_display = self._apply_perm_115(touch_raw_sdk)
+            touch_signal = self._apply_perm_115(delta_sdk)
+
+            th_on, th_off = self._effective_thresholds()
             bits = np.where(
-                touch_signal > self.threshold_on,
+                touch_signal > th_on,
                 1.0,
-                np.where(touch_signal < self.threshold_off, 0.0, self._prev_bits),
+                np.where(touch_signal < th_off, 0.0, self._prev_bits),
             ).astype(np.float32)
             self._prev_bits = bits
 
@@ -586,6 +1212,10 @@ class LiveRevo3Manager:
             # Zero-drop append if recording
             if self.recording and self._record_fh is not None:
                 cur_sdk_order = [round(float(cur_pol[i]), 2) for i in self._policy_to_sdk_perm]
+                temps_sdk_order = [
+                    None if (not math.isfinite(float(temps_pol[i]))) else round(float(temps_pol[i]), 1)
+                    for i in self._policy_to_sdk_perm
+                ]
                 rec = {
                     "record_type": "frame",
                     "frame": self._record_frames,
@@ -599,6 +1229,9 @@ class LiveRevo3Manager:
                     "motor_telemetry": {
                         "current_sdk_ma": cur_sdk_order,
                         "currents_ma": cur_sdk_order,
+                        "temperatures_c": temps_sdk_order,
+                        "motor_error_code": list(self._last_errors_sdk),
+                        "collision_active": bool(self._last_collision_active),
                     },
                     "loop_lag_s": round(bus_ms * 1e-3, 5),
                 }
@@ -617,13 +1250,16 @@ class LiveRevo3Manager:
                 "dq_rad_s": np.round(dq_pol, 3).tolist(),
                 "current_ma": np.round(cur_pol, 1).tolist(),
                 "temp_c": temps_json,
-                "touch_raw_115": np.round(touch_raw, 1).tolist(),
+                "touch_raw_115": np.round(touch_raw_display, 1).tolist(),
+                "touch_raw_sdk_115": np.round(touch_raw_sdk, 1).tolist(),
                 "touch_delta_115": np.round(touch_signal, 1).tolist(),
+                "touch_delta_sdk_115": np.round(delta_sdk, 1).tolist(),
                 "touch_bits_115": [int(b) for b in bits],
+                "motor_error_count": sum(1 for x in self._last_errors_sdk if x != 0),
+                "collision_active": bool(self._last_collision_active),
                 "fk": fk,
                 "fk_target": fk_target,
                 "resources": self._read_system_resources(),
-                "recent_events": self.events[-8:],
             }
             self._last_frame = frame_payload
             return frame_payload

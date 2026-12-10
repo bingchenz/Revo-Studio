@@ -43,6 +43,7 @@ SAMPLE_SYSID_LOG = (
 )
 DEC04_HEX_LOG = REPO_ROOT / "outputs/ctwm/diagnostics/real_deploy/1796390285112100904.jsonl"
 DEC04_CYL_LOG = REPO_ROOT / "outputs/ctwm/diagnostics/real_deploy/1796393181824509063.jsonl"
+DEC10_EXPA_LOG = REPO_ROOT / "outputs/ctwm/diagnostics/real_deploy/20261210_pd_ablation/1796899628471157050.jsonl"
 
 
 def test_hand_model_pitch_and_fk():
@@ -155,9 +156,10 @@ def test_dec04_calibrated_real_logs_current_and_object_parsing(tmp_path: Path):
         assert tr_cyl.current_ma is not None and float(np.abs(tr_cyl.current_ma).max()) > 500.0
 
 
-def test_hardware_sdk_adapter_protocol_and_baseline(monkeypatch, tmp_path: Path):
-    """Verify bc-stark-sdk protocol alignment (Baudrate enum, 4-tuple detect, v3_* methods, RPM->rad/s, close)."""
+def test_hardware_sdk_adapter_profile_causal_vel_and_unpermuted_baseline(monkeypatch, tmp_path: Path):
+    """Verify Revo3Profile MPR sign flip, causal velocity, unpermuted baseline/re-calib safety, and clean close."""
     closed_handles = []
+    call_idx = {"n": 0}
 
     class FakeBaudrate:
         Baud5Mbps = "ENUM_5M"
@@ -167,10 +169,17 @@ def test_hardware_sdk_adapter_protocol_and_baseline(monkeypatch, tmp_path: Path)
             assert v == 5000000
             return cls.Baud5Mbps
 
+    class FakeTouchVendor:
+        Pressure = "PRESSURE_VENDOR"
+
     class FakeMotorStatus:
-        positions = [10.0] * 21
-        velocities = [60.0] * 21  # 60 RPM == 2*pi rad/s
-        currents = [250.0] * 21
+        def __init__(self, step: int) -> None:
+            # Smoothly moving +10 + 1*step deg in SDK order; corrupt SDK velocity deliberately wrong (-999 RPM)
+            self.positions = [10.0 + float(step)] * 21
+            self.velocities = [-999.0] * 21
+            self.currents = [250.0] * 21
+            self.error_codes = [0] * 21
+            self.collision_active = False
 
     class FakeTouchData:
         summary = [0.0] * 16
@@ -178,7 +187,7 @@ def test_hardware_sdk_adapter_protocol_and_baseline(monkeypatch, tmp_path: Path)
             [0.0] * 36,
             [100.0 + i for i in range(31)],  # thumb_tip (id=1)
             [0.0] * 57,
-            [100.0 + i for i in range(21)],  # index_tip (id=3)
+            [100.0 + i * 5.0 for i in range(21)],  # index_tip (id=3) — distinct per-channel baseline!
             [0.0] * 52,
             [100.0 + i for i in range(21)],  # middle_tip (id=5)
             [0.0] * 52,
@@ -189,53 +198,120 @@ def test_hardware_sdk_adapter_protocol_and_baseline(monkeypatch, tmp_path: Path)
         ]
 
     class FakeClient:
-        async def v3_get_all_touch_modules_enabled(self, slave_id: int) -> int:
+        async def revo3_get_touch_vendor(self, slave_id: int):
+            return FakeTouchVendor.Pressure
+
+        async def revo3_get_touch_module_value_type(self, slave_id: int):
+            return 2  # Force
+
+        async def revo3_get_all_touch_modules_enabled(self, slave_id: int) -> int:
             return 0x07FF
 
-        async def v3_get_motor_status_data(self, slave_id: int):
-            assert slave_id == 126
-            return FakeMotorStatus()
+        async def revo3_get_motor_status_data(self, slave_id: int):
+            assert slave_id == 127
+            call_idx["n"] += 1
+            return FakeMotorStatus(call_idx["n"])
 
-        async def v3_get_all_motor_temperatures(self, slave_id: int):
+        async def revo3_get_all_motor_temperatures(self, slave_id: int):
             return [36.5] * 21
 
-        async def v3_get_all_touch_data(self, slave_id: int):
+        async def revo3_get_all_touch_data(self, slave_id: int):
             return FakeTouchData()
 
     fake_main_mod = types.SimpleNamespace(
         Baudrate=FakeBaudrate,
+        TouchVendor=FakeTouchVendor,
         init_logging=lambda: None,
-        auto_detect_modbus_revo3=lambda: asyncio.sleep(0, result=("RS485", "/dev/ttyUSB9", 5000000, 126)),
         modbus_open=lambda port, baud: asyncio.sleep(0, result=FakeClient()) if (port == "/dev/ttyUSB9" and baud == "ENUM_5M") else None,
         modbus_close=lambda client: closed_handles.append(client),
     )
-    fake_pkg = types.ModuleType("bc_stark_sdk")
+    fake_pkg = types.ModuleType("bc_revo3_sdk")
     fake_pkg.main_mod = fake_main_mod  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "bc_stark_sdk", fake_pkg)
+    monkeypatch.setitem(sys.modules, "bc_revo3_sdk", fake_pkg)
 
     mgr = LiveRevo3Manager(Revo3HandModel(), tmp_path / "recs")
 
     async def _run():
-        res = await mgr.switch_mode("hardware", backend="stark")
-        assert res["connected"] is True and res["port"] == "/dev/ttyUSB9" and res["slave_id"] == 126
+        res = await mgr.switch_mode("hardware", backend="revo3", port="/dev/ttyUSB9", slave_id=127, baudrate=5000000)
+        assert res["connected"] is True and res["port"] == "/dev/ttyUSB9" and res["slave_id"] == 127
+        assert "warning" not in res
 
-        frame = await mgr.sample_frame()
-        assert frame["mode"] == "hardware"
-        assert frame["q_deg"][0] == pytest.approx(10.0, abs=0.05)
-        assert frame["dq_rad_s"][0] == pytest.approx(2.0 * math.pi, abs=0.01)
-        assert frame["current_ma"][0] == pytest.approx(250.0, abs=0.1)
-        assert frame["temp_c"][0] == pytest.approx(36.5, abs=0.1)
-
-        # Baseline subtraction: unloaded ADC ~100..130 triggers without baseline, clears after baseline capture
-        assert sum(frame["touch_bits_115"]) > 0
-        await mgr.capture_baseline(num_frames=5)
+        frame1 = await mgr.sample_frame()
+        await asyncio.sleep(0.015)
         frame2 = await mgr.sample_frame()
-        assert sum(frame2["touch_bits_115"]) == 0
+        assert frame2["mode"] == "hardware"
+        # Policy index 0 is right_index_MPR_joint (scale=-1) -> negated; index 4 is thumb_CMP (scale=+1) -> positive
+        assert frame1["q_deg"][0] == pytest.approx(-11.0, abs=0.05)
+        assert frame1["q_deg"][4] == pytest.approx(+11.0, abs=0.05)
+        # Causal velocity estimator ignores corrupt -999 RPM and tracks negative slope on MPR / positive on thumb_CMP
+        assert frame2["dq_rad_s"][0] < 0.0 and frame2["dq_rad_s"][4] > 0.0
+        assert abs(frame2["dq_rad_s"][4]) < 20.0
+        assert frame2["current_ma"][0] == pytest.approx(250.0, abs=0.1)
+        assert frame2["temp_c"][0] == pytest.approx(36.5, abs=0.1)
 
-        # Switching back to mock closes hardware client handle cleanly
+        # Capture unloaded baseline, THEN apply a reversed sensor_perm on index -> baseline subtraction MUST stay aligned (0 false bits!)
+        await mgr.capture_baseline(num_frames=5)
+        rev_perm = list(range(21, 0, -1))
+        mgr.apply_sensor_map("index", rev_perm)
+        frame3 = await mgr.sample_frame()
+        assert sum(frame3["touch_bits_115"]) == 0, "Applying sensor_map must NOT misalign baseline subtraction!"
+
+        # Re-capturing peak on index MUST still inspect UNPERMUTED raw SDK channels (no double permutation)
+        FakeTouchData.modules[3][0] += 300.0  # Spike raw SDK channel #1
+        await mgr.sample_frame()
+        peak = mgr.get_recent_finger_peak("index", window_frames=5)
+        assert peak["peak_channel_1based"] == 1 and peak["peak_max"] >= 290.0
+        FakeTouchData.modules[3][0] -= 300.0
+
+        # Read-only device health snapshot
+        health = await mgr.read_device_health_snapshot()
+        assert health["ok"] is True and health["read_only"] is True and health["max_temp_c"] == pytest.approx(36.5)
+
+        # Switching back to mock closes hardware handle AND clears _recent_raw_115 buffer
         sw = await mgr.switch_mode("mock")
         assert sw["mode"] == "mock"
         assert len(closed_handles) == 1
+        assert len(mgr._recent_raw_115) == 0
+
+    asyncio.run(_run())
+
+
+def test_live_tail_mode_tracks_growing_policy_jsonl(tmp_path: Path):
+    """Verify Live-Tail follows appended frames with real q vs target, palm/pads, and anti-windup without RS485."""
+    log_p = tmp_path / "live_run.jsonl"
+    header = {"record_type": "header", "rate_hz": 20.0, "task": "narrow", "runtime_config": {"object": "cylinder"}}
+    f0 = {
+        "record_type": "frame",
+        "frame": 0,
+        "measured_policy_pos_rad": [0.1] * 21,
+        "policy_target_rad": [0.2] * 21,
+        "motor_telemetry": {"current_sdk_ma": [120.0] * 21, "motor_error_code": [0] * 21, "collision_active": False},
+        "touch_modules_sdk_order": {"1": [50.0] * 31, "3": [50.0] * 21, "5": [50.0] * 21, "7": [50.0] * 21, "9": [50.0] * 21},
+        "all_touch_modules_sdk_order": {"0": [180.0] * 10, "2": [40.0] * 10},
+        "model_inputs": {"student_tactile_frame": [1.0] * 5 + [0.0] * 110},
+        "diagnostics": {"anti_windup_clamped_joints": ["right_thumb_MCP_joint"]},
+        "loop_lag_s": 0.004,
+    }
+    log_p.write_text(json.dumps(header) + "\n" + json.dumps(f0) + "\n", encoding="utf-8")
+
+    mgr = LiveRevo3Manager(Revo3HandModel(), tmp_path / "recs")
+
+    async def _run():
+        sw = await mgr.switch_mode("tail", tail_path=str(log_p))
+        assert sw["connected"] is True and sw["mode"] == "tail"
+        fr0 = await mgr.sample_frame()
+        assert fr0["mode"] == "tail" and fr0["tail_frame"] == 0
+        assert fr0["err_deg"][0] == pytest.approx(math.degrees(0.1), abs=0.1)
+        assert fr0["palm_pads_delta"]["Palm"] == pytest.approx(180.0, abs=0.1)
+        assert fr0["anti_windup_clamped"] == ["right_thumb_MCP_joint"]
+
+        # Append a new frame live and verify tail picks it up incrementally
+        f1 = dict(f0, frame=1, measured_policy_pos_rad=[0.15] * 21, policy_target_rad=[0.35] * 21)
+        with log_p.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(f1) + "\n")
+        fr1 = await mgr.sample_frame()
+        assert fr1["tail_frame"] == 1
+        assert fr1["err_deg"][0] == pytest.approx(math.degrees(0.2), abs=0.1)
 
     asyncio.run(_run())
 
@@ -292,16 +368,31 @@ def test_real_logs_anomaly_and_fault_slice(tmp_path: Path):
     assert "finger_zero_touch" in types_set
     assert "joint_tracking_lag" in types_set
 
-    sl = export_fault_slice(tr, t_start=1.0, t_end=4.0, out_root=tmp_path, tags=["thumb_0touch"], note="test slice")
+    sl = export_fault_slice(
+        tr, t_start=1.0, t_end=4.0, out_root=tmp_path, tags=["thumb_0touch"], note="test slice", hand_model=Revo3HandModel()
+    )
     sdir = Path(sl["slice_dir"])
     for fname in ("slice_manifest.json", "slice_summary.md", "slice_data.npz", "anomaly_report.json", "keyframes_mosaic.png"):
         assert (sdir / fname).exists()
+    # Verify v0.3 paired sim arrays & CoP tactile parity are included in fault slice
+    s_npz = np.load(sdir / "slice_data.npz")
+    assert "sim_q_rad" in s_npz and "sim_touch_bits" in s_npz and "sim_obj_speed_rad_s" in s_npz and "sim_obj_tilt_deg" in s_npz
+    s_rep = json.loads((sdir / "anomaly_report.json").read_text(encoding="utf-8"))
+    assert s_rep["sim_window_parity"] is not None and "tactile_parity" in s_rep["sim_window_parity"]
+    assert "Paired PhysX Real2Sim Alignment" in (sdir / "slice_summary.md").read_text(encoding="utf-8")
 
     if SAMPLE_SYSID_LOG.exists():
         sys_tr = load_trial_jsonl(SAMPLE_SYSID_LOG)
         assert sys_tr.num_frames == 7510
         assert sys_tr.current_ma is not None
         assert sys_tr.sim_paired_source is not None
+
+    if DEC10_EXPA_LOG.exists():
+        expa = load_trial_jsonl(DEC10_EXPA_LOG)
+        assert expa.init_health.get("mit_kp_summary") is not None
+        assert expa.init_health.get("anti_windup_active_pct") is not None
+        assert expa.unloaded_touch_baseline is not None and expa.unloaded_touch_baseline.shape == (40, 115)
+        assert expa.palm_pad_delta is not None and "Palm" in expa.palm_pad_delta
 
     for mode in ("target", "kinematic", "ensemble"):
         plan = run_revolab_replay(SAMPLE_POLICY_LOG, mode=mode, dry_run=True, output_dir=tmp_path / f"r_{mode}")
@@ -333,7 +424,7 @@ def test_fastapi_endpoints_calibration_guards_and_ws_broadcast(tmp_path: Path):
     r_demo_yaml = client.get("/api/calibration/sensor_map.yaml?allow_demo=true")
     assert r_demo_yaml.status_code == 200 and "SYNTHETIC DEMO" in r_demo_yaml.text and "verified: false" in r_demo_yaml.text
 
-    # Real bijection solve writes to real calib_results and exports cleanly
+    # Real bijection solve writes to real calib_results and persists across app restarts
     model = Revo3HandModel()
     R_sdk, b_std, _ = simulate_finger_press_matrix("index", model, true_psf_sigma_mm=1.7, seed=9)
     r_real = client.post(
@@ -341,9 +432,35 @@ def test_fastapi_endpoints_calibration_guards_and_ws_broadcast(tmp_path: Path):
         json={"finger": "index", "response_matrix": R_sdk.tolist(), "baseline_std": b_std.tolist()},
     )
     assert r_real.status_code == 200 and r_real.json()["result"]["passed"] is True
-    assert client.get("/api/calibration/sensor_map.yaml").status_code == 200
+    # <5 fingers MUST be blocked by default, allowed with ?allow_partial=true (verified: false)
+    assert client.get("/api/calibration/sensor_map.yaml").status_code == 400
+    r_partial = client.get("/api/calibration/sensor_map.yaml?allow_partial=true")
+    assert r_partial.status_code == 200 and "verified: false" in r_partial.text and "WARNING: INCOMPLETE" in r_partial.text
 
-    # Multi-client WS single-producer broadcast + recording round-trip
+    # Complete all 5 fingers -> verified: true export succeeds without flags
+    for idx_f, f in enumerate(FINGERS):
+        if f == "index":
+            continue
+        Rf, bf, _ = simulate_finger_press_matrix(f, model, true_psf_sigma_mm=1.7, seed=20 + idx_f)
+        rf_res = client.post(
+            "/api/calibration/bijection/solve",
+            json={"finger": f, "response_matrix": Rf.tolist(), "baseline_std": bf.tolist()},
+        )
+        assert rf_res.status_code == 200 and rf_res.json()["result"]["passed"] is True
+    r_full = client.get("/api/calibration/sensor_map.yaml")
+    assert r_full.status_code == 200 and "verified: true" in r_full.text
+
+    # Restart app with same recordings_dir -> persisted calibration state MUST survive restart
+    app2 = create_app(
+        data_dirs=data_dirs,
+        slices_dir=tmp_path / "slices",
+        recordings_dir=tmp_path / "recs",
+        probes_dir=tmp_path / "probes",
+    )
+    st2 = TestClient(app2).get("/api/calibration/status").json()
+    assert st2["complete_5_fingers"] is True and len(st2["real_calibrated_fingers"]) == 5
+
+    # Multi-client WS single-producer broadcast + recording round-trip (with temp_c + trial_id on stop)
     assert client.post("/api/live/record/start", json={"task": "smoke", "object_name": "hex_prism"}).status_code == 200
     with client.websocket_connect("/ws/live") as ws1, client.websocket_connect("/ws/live") as ws2:
         m1 = ws1.receive_json()
@@ -352,7 +469,7 @@ def test_fastapi_endpoints_calibration_guards_and_ws_broadcast(tmp_path: Path):
         assert abs(m1["seq"] - m2["seq"]) <= 1
     assert client.post("/api/live/event", json={"label": "speed_drop"}).status_code == 200
     stop_res = client.post("/api/live/record/stop").json()
-    assert stop_res["frames"] >= 1
+    assert stop_res["frames"] >= 1 and stop_res.get("trial_id") is not None
     # Verify Studio self-recorded log is also parseable by replay bridge (including touch_bits_115!)
     spec = parse_trial_replay_spec(Path(stop_res["path"]))
     assert spec["object_name"] == "hex_prism" and spec["touch_bits"].shape[1] == 115
@@ -363,13 +480,42 @@ def test_fastapi_endpoints_calibration_guards_and_ws_broadcast(tmp_path: Path):
     assert cap.status_code == 200 and cap.json()["captured_count"] == 1
     assert client.post("/api/live/baseline/clear").status_code == 200
 
-    # Current-referenced thresholds from real Dec 4 log when present
+    # Per-finger current-referenced thresholds from real Dec 4 log using true 40-frame touch_baseline + YAML export + live apply
     r_trials = client.get("/api/trials").json()["trials"]
     if DEC04_HEX_LOG.exists():
         dec_trial = next((t for t in r_trials if "1796390285112100904" in t["path"]), None)
         assert dec_trial is not None and dec_trial["has_current"] is True and dec_trial["object"] == "hex_prism"
         r_th = client.post("/api/calibration/thresholds/from_trial", json={"trial_id": dec_trial["trial_id"]})
-        assert r_th.status_code == 200 and r_th.json()["active_taxels_observed"] > 0
+        assert r_th.status_code == 200
+        th_json = r_th.json()
+        assert th_json["used_init_baseline"] is True and th_json["active_taxels_observed"] > 0
+        r_th_yaml = client.get("/api/calibration/thresholds.yaml")
+        assert r_th_yaml.status_code == 200 and "threshold_on_by_official_sensor_id" in r_th_yaml.text
+        r_apply = client.post("/api/calibration/thresholds/apply_live", json={"use_per_taxel": True})
+        assert r_apply.status_code == 200 and r_apply.json()["mode"] == "per_taxel"
+        # 21-joint scope series endpoint
+        r_js = client.get(f"/api/trials/{dec_trial['trial_id']}/joint_series/6")
+        assert r_js.status_code == 200 and r_js.json()["joint_name"] == "right_little_MCP_joint"
+
+    # Real paired parity endpoint on SAMPLE_POLICY_LOG
+    if SAMPLE_POLICY_LOG.exists():
+        samp_t = next((t for t in r_trials if "5lO2N1" in t["path"]), None)
+        assert samp_t is not None
+        r_rp = client.post("/api/calibration/parity/real", json={"trial_id": samp_t["trial_id"]})
+        assert r_rp.status_code == 200 and "overall" in r_rp.json()
+
+    # Offline joint calibration audit on real100.jsonl if present
+    if SAMPLE_SYSID_LOG.exists():
+        r_ja = client.post(
+            "/api/calibration/joints/audit",
+            json={"jsonl_content": SAMPLE_SYSID_LOG.read_text(encoding="utf-8")},
+        )
+        assert r_ja.status_code == 200 and "velocity_audit" in r_ja.json() and "sim2real_joint_offset" in r_ja.json()["profile_yaml"]
+
+    # Guide & health endpoints
+    assert client.get("/api/docs/guide").status_code == 200
+    assert client.get("/api/live/health").status_code == 200
+    assert client.get("/api/live/profiles").status_code == 200
 
     r_rev = client.get("/api/revolab/status")
     assert r_rev.status_code == 200 and "diagnosis_zh" in r_rev.json()

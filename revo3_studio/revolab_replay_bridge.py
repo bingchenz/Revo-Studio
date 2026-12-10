@@ -44,6 +44,48 @@ def resolve_revolab_root() -> Path:
 
 
 REPO_ROOT = resolve_revolab_root()
+_PYTHON_PROBE_CACHE: dict[tuple[str, str], tuple[bool, str]] = {}
+
+
+def resolve_revolab_python() -> str:
+    """Resolve Python executable for RevoLab Isaac Lab subprocess (supports REVOLAB_PYTHON override)."""
+    env_py = os.environ.get("REVOLAB_PYTHON", "").strip()
+    if env_py:
+        return str(Path(env_py).expanduser())
+    return sys.executable
+
+
+def _probe_revolab_python(python_exe: str, repo_root: Path) -> tuple[bool, str]:
+    key = (python_exe, str(repo_root))
+    if key in _PYTHON_PROBE_CACHE:
+        return _PYTHON_PROBE_CACHE[key]
+    if not Path(python_exe).exists() and shutil.which(python_exe) is None:
+        res = (False, f"未找到指定解释器: {python_exe}")
+        _PYTHON_PROBE_CACHE[key] = res
+        return res
+    probe_code = (
+        "import sys; "
+        f"sys.path.insert(0, {str(repo_root / 'source/BrainCo_DexHand')!r}); "
+        "import torch, BrainCo_DexHand; "
+        "print('ok', torch.__version__, torch.cuda.is_available())"
+    )
+    try:
+        proc = subprocess.run(
+            [python_exe, "-c", probe_code],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            check=False,
+        )
+        if proc.returncode == 0:
+            res = (True, (proc.stdout or "ok").strip())
+        else:
+            err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()
+            res = (False, err[-1] if err else f"exit {proc.returncode}")
+    except Exception as exc:
+        res = (False, str(exc))
+    _PYTHON_PROBE_CACHE[key] = res
+    return res
 DEFAULT_ENV_CANDIDATES = (
     "model/servo_narrow_world_z_surface_area_133_20261119_200m/environment.pt",
     "model/servo_narrow_world_z_surface_area_133_20261118/environment.pt",
@@ -111,18 +153,27 @@ def check_revolab_runtime(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
             driver_kernel = m_k.group(1)
 
     has_session_cli = (repo_root / "scripts/hora/session_cli.py").exists()
-    diagnosis_zh = (
-        f"GPU 就绪（{cuda_error}），可直接启动 RevoLab PhysX 动作复现"
-        if (cuda_ok and has_session_cli)
-        else (
+    revolab_python = resolve_revolab_python()
+    py_ok, py_detail = _probe_revolab_python(revolab_python, repo_root) if (cuda_ok and has_session_cli) else (False, "CUDA 或 session_cli 未就绪")
+    ready = bool(cuda_ok and has_session_cli and default_env and default_ckpt and py_ok)
+    if ready:
+        diagnosis_zh = f"GPU 与 RevoLab 环境就绪（{cuda_error}），可直接启动 PhysX 动作复现"
+    elif "version mismatch" in cuda_error.lower():
+        diagnosis_zh = (
             f"本机 NVIDIA 内核驱动（{driver_kernel or '未知'}）与用户态库（{driver_user or '未知'}）版本不一致，CUDA 暂不可用；重启本机后即可直接启动 PhysX/Isaac Sim 复现。"
-            if "version mismatch" in cuda_error.lower()
-            else f"当前环境暂无法启动 GPU 仿真：{cuda_error or '未检测到 RevoLab session_cli'}"
         )
-    )
+    elif cuda_ok and has_session_cli and not py_ok:
+        diagnosis_zh = (
+            f"GPU 可用，但当前 Python ({revolab_python}) 无法导入 torch/BrainCo_DexHand（{py_detail}）；请设置 REVOLAB_PYTHON 指向 revolab 环境的 python。"
+        )
+    else:
+        diagnosis_zh = f"当前环境暂无法启动 GPU 仿真：{cuda_error or '未检测到 RevoLab session_cli'}"
     return {
-        "ready": bool(cuda_ok and has_session_cli and default_env and default_ckpt),
+        "ready": ready,
         "cuda_ok": cuda_ok,
+        "python_ok": py_ok,
+        "revolab_python": revolab_python,
+        "python_detail": py_detail,
         "has_session_cli": has_session_cli,
         "driver_kernel": driver_kernel,
         "driver_user": driver_user,
@@ -160,9 +211,13 @@ def parse_trial_replay_spec(trial_path: Path, max_frames: int | None = None) -> 
     run_cfg = header.get("runtime_config") or {}
     trial_meta = header.get("trial") or {}
     grasp = run_cfg.get("grasp") or {}
-    obj_name = str(grasp.get("object") or run_cfg.get("object") or trial_meta.get("object") or "cylinder").lower()
-    if obj_name not in COHORT_NAMES:
+    raw_obj_name = str(grasp.get("object") or run_cfg.get("object") or trial_meta.get("object") or "cylinder").lower()
+    object_fallback_warning = None
+    if raw_obj_name not in COHORT_NAMES:
+        object_fallback_warning = f"日志物体 '{raw_obj_name}' 不在内置队列 {COHORT_NAMES} 中，已显式回退至 cylinder。"
         obj_name = "cylinder"
+    else:
+        obj_name = raw_obj_name
     scale_val = float(grasp.get("scale", 1.0))
     scale_id = int(np.argmin([abs(scale_val - s) for s in SCALE_LEVELS]))
 
@@ -187,6 +242,8 @@ def parse_trial_replay_spec(trial_path: Path, max_frames: int | None = None) -> 
         "trial_stem": trial_path.stem,
         "num_frames": len(frames),
         "object_name": obj_name,
+        "raw_object_name": raw_obj_name,
+        "object_fallback_warning": object_fallback_warning,
         "scale_val": scale_val,
         "scale_id": scale_id,
         "hold_target_rad": grasp.get("target_rad"),
@@ -222,7 +279,7 @@ def build_replay_command(
     """Build the reproducible CLI command for running RevoLab PhysX replay."""
     out = output_dir or default_replay_output_dir(trial_path, mode, gui=gui)
     cmd = [
-        sys.executable,
+        resolve_revolab_python(),
         "-m",
         "revo3_studio.revolab_replay_bridge",
         "--trial",

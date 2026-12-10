@@ -25,10 +25,45 @@
   let LIVE_WS = null;
   let LAST_LIVE_FRAME = null;
   let LAST_CALIB_DATA = null;
+  let CALIB_STATUS = null;
   let SHOW_VIDEO_MODE = false;
   let REVOLAB_STATUS = null;
   let ACTIVE_BRIDGE_JOB_ID = null;
   let BRIDGE_POLL_TIMER = null;
+  let SCOPE_JOINT_IDX = 14; // right_thumb_MCP_joint default
+  let SCOPE_JOINT_DATA = null;
+  let LAST_REC_TRIAL_ID = null;
+  let LAST_JOINT_AUDIT_YAML = "";
+  let CALIB_CAD_HITBOXES = [];
+
+  const autoLatch = { armed: true, holdStartMs: 0, busy: false };
+
+  function playBeep(freq = 880, durMs = 90) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      gain.gain.value = 0.08;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + durMs / 1000);
+      setTimeout(() => ctx.close().catch(() => {}), durMs + 80);
+    } catch (_) {}
+  }
+
+  function openModal(title, bodyText) {
+    $("modal-title").textContent = title;
+    $("modal-body").textContent = bodyText;
+    $("studio-modal").classList.add("open");
+  }
+  function closeModal() {
+    $("studio-modal").classList.remove("open");
+  }
 
   const camLive = { yaw: -0.65, pitch: 0.35, zoom: 1.0, dragging: false, lx: 0, ly: 0 };
   const camReplay = { yaw: -0.82, pitch: 0.32, zoom: 1.08, dragging: false, lx: 0, ly: 0 };
@@ -465,6 +500,67 @@
   }
 
   // ---------- 工作区 2：实时监控 ----------
+  function renderPadChips(el, padsObj, suffix = "") {
+    if (!el) return;
+    if (!padsObj || !Object.keys(padsObj).length) {
+      el.innerHTML = "";
+      return;
+    }
+    const labels = { Palm: "掌心", Tpad: "拇腹", Ipad: "食腹", Mpad: "中腹", Rpad: "无腹", Lpad: "小腹" };
+    el.innerHTML = Object.entries(padsObj).map(([k, v]) => {
+      const num = Number(v) || 0;
+      const cls = suffix === "%" ? (num >= 20 ? "crit" : num >= 5 ? "hit" : "") : (num >= 180 ? "crit" : num >= 120 ? "hit" : "");
+      return `<span class="pad-chip ${cls}">${labels[k] || k}:${num.toFixed(suffix === "%" ? 0 : 0)}${suffix}</span>`;
+    }).join("");
+  }
+
+  function updateCalibLivePeak(frame) {
+    if (!$("ws-calib") || !$("ws-calib").classList.contains("active")) return;
+    const finger = $("calib-finger") ? $("calib-finger").value : "thumb";
+    const fIdx = FINGERS.indexOf(finger);
+    if (fIdx < 0) return;
+    const s0 = FINGER_SPLITS[fIdx], s1 = FINGER_SPLITS[fIdx + 1];
+    const vec = frame.touch_delta_sdk_115 || frame.touch_delta_115 || frame.touch_raw_115;
+    if (!vec || vec.length < s1) return;
+    let maxV = 0, maxCh = 1;
+    for (let i = s0; i < s1; i++) {
+      if (vec[i] > maxV) { maxV = vec[i]; maxCh = i - s0 + 1; }
+    }
+    const th = Math.max(20, Number($("auto-latch-th") ? $("auto-latch-th").value : 120) || 120);
+    const pct = Math.min(100, Math.max(0, (maxV / (th * 2.2)) * 100));
+    if ($("calib-peak-fill")) {
+      $("calib-peak-fill").style.width = `${pct.toFixed(1)}%`;
+      $("calib-peak-fill").style.background = maxV >= th ? "#10b981" : "#38bdf8";
+    }
+    if ($("calib-live-readout")) {
+      const armTxt = ($("chk-auto-latch") && $("chk-auto-latch").checked)
+        ? (autoLatch.armed ? " · 自动锁存就绪" : " · 请松开探针复归")
+        : "";
+      $("calib-live-readout").textContent = `${FINGER_CN[finger]} 实时峰值: ${maxV.toFixed(0)} ΔADC @SDK#${maxCh}${armTxt}`;
+    }
+
+    // Single-operator hands-free Auto-Latch state machine
+    if ($("chk-auto-latch") && $("chk-auto-latch").checked && !autoLatch.busy) {
+      const now = performance.now();
+      if (!autoLatch.armed) {
+        if (maxV < th * 0.45) {
+          autoLatch.armed = true;
+          autoLatch.holdStartMs = 0;
+        }
+      } else if (maxV >= th) {
+        if (!autoLatch.holdStartMs) autoLatch.holdStartMs = now;
+        if (now - autoLatch.holdStartMs >= 300) {
+          autoLatch.armed = false;
+          autoLatch.holdStartMs = 0;
+          autoLatch.busy = true;
+          captureLiveCalibPoint(true).finally(() => { autoLatch.busy = false; });
+        }
+      } else {
+        autoLatch.holdStartMs = 0;
+      }
+    }
+  }
+
   function renderLiveFrame(frame) {
     if (frame.error) {
       if ($("live-conn-msg")) {
@@ -474,16 +570,29 @@
       return;
     }
     LAST_LIVE_FRAME = frame;
+    updateCalibLivePeak(frame);
     if (LIVE_PAUSED) return;
 
     const r = frame.resources || {};
-    if ($("live-status-text")) $("live-status-text").textContent = `${frame.mode === "hardware" ? "真机" : "模拟源"} · 20 Hz`;
+    const hz = r.actual_hz != null ? Number(r.actual_hz).toFixed(1) : "20.0";
+    const modeLbl = frame.mode === "hardware"
+      ? `真机(${r.sdk_backend || ""})`
+      : (frame.mode === "tail" ? `Tail(${r.tail_file ? r.tail_file.slice(0, 14) : "等待中"})` : "模拟源");
+    if ($("live-status-text")) {
+      $("live-status-text").textContent = `${modeLbl} · ${hz} Hz`;
+      $("live-status-text").title = `mode=${frame.mode} port=${r.port || "—"} baud=${r.baudrate || "—"} profile=${r.profile_name || "—"}`;
+    }
     if ($("res-mem")) $("res-mem").textContent = `内存 ${r.mem_used_pct ?? "—"}%`;
     if ($("live-baseline-msg") && r.baseline_active !== undefined) {
       $("live-baseline-msg").textContent = r.baseline_active
-        ? "基线状态：已启用空载扣零（二值基于 ΔADC）"
-        : "基线状态：未扣零（原始 ADC 直判）";
+        ? `基线状态：已启用空载扣零${r.per_taxel_thresholds ? " · 115点独立阈值" : ""}`
+        : `基线状态：未扣零（原始 ADC 直判${r.per_taxel_thresholds ? " · 115点阈值" : ""}）`;
       $("live-baseline-msg").style.color = r.baseline_active ? "#10b981" : "";
+    }
+    if ($("calib-conn-summary")) {
+      const baseTxt = r.baseline_active ? "已采空载基线 ✓" : "未采空载基线";
+      $("calib-conn-summary").textContent = `当前源: ${modeLbl} · ${baseTxt}`;
+      $("calib-conn-summary").style.color = r.baseline_active ? "#10b981" : "#f59e0b";
     }
 
     if (r.recording) {
@@ -505,13 +614,21 @@
         showTarget: $("chk-live-ghost").checked,
       });
       renderTactilePanel($("live-tactile-canvas"), frame.touch_raw_115, frame.touch_bits_115, $("live-tactile-mode").value);
+      if ($("live-3d-hud")) {
+        const awTxt = (frame.anti_windup_clamped && frame.anti_windup_clamped.length) ? ` · AW限幅:${frame.anti_windup_clamped.length}关节` : "";
+        const tailTxt = frame.mode === "tail" ? ` · Tail #${frame.tail_frame ?? 0} (静默${frame.tail_idle_s ?? 0}s)` : "";
+        $("live-3d-hud").textContent = `青：实机关节 · 橙虚线：目标关节${tailTxt}${awTxt}`;
+      }
+      renderPadChips($("live-pad-strip"), frame.palm_pads_delta, "");
 
       const order = META.hardware.default_policy_joint_order;
       let satCount = 0;
+      const temps = frame.temp_c || [];
       $("live-joint-tbody").innerHTML = order.map((name, i) => {
         const cur = frame.current_ma[i], err = frame.err_deg[i];
-        const isCrit = Math.abs(cur) >= 570 || Math.abs(err) >= 14;
-        const isWarn = !isCrit && (Math.abs(cur) >= 510 || Math.abs(err) >= 8);
+        const tc = temps[i];
+        const isCrit = Math.abs(cur) >= 570 || Math.abs(err) >= 14 || (tc != null && tc >= 55);
+        const isWarn = !isCrit && (Math.abs(cur) >= 510 || Math.abs(err) >= 8 || (tc != null && tc >= 48));
         if (Math.abs(cur) >= 510) satCount++;
         return `<tr class="${isCrit ? "danger" : isWarn ? "warn" : ""}">
           <td>${name.replace("right_", "").replace("_joint", "")}</td>
@@ -519,10 +636,12 @@
           <td class="num">${frame.target_deg[i].toFixed(1)}</td>
           <td class="num">${err >= 0 ? "+" : ""}${err.toFixed(1)}</td>
           <td class="num">${cur.toFixed(0)}</td>
+          <td class="num">${tc != null ? tc.toFixed(0) : "—"}</td>
         </tr>`;
       }).join("");
-      $("live-sat-badge").textContent = `${satCount} 饱和`;
-      $("live-sat-badge").className = `badge ${satCount > 0 ? "danger" : "neutral"}`;
+      const errCnt = frame.motor_error_count || 0;
+      $("live-sat-badge").textContent = errCnt > 0 ? `${errCnt} 故障 · ${satCount} 饱和` : `${satCount} 饱和`;
+      $("live-sat-badge").className = `badge ${(satCount > 0 || errCnt > 0) ? "danger" : "neutral"}`;
     }
   }
 
@@ -542,8 +661,8 @@
   }
 
   // ---------- 工作区 1：仿真对齐回放 ----------
-  async function loadTrialVault(keepActiveId = null) {
-    const res = await fetch("/api/trials");
+  async function loadTrialVault(keepActiveId = null, forceRefresh = false) {
+    const res = await fetch(`/api/trials${forceRefresh ? "?refresh=true" : ""}`);
     const data = await res.json();
     TRIALS = data.trials || [];
     renderVaultList();
@@ -551,8 +670,16 @@
     const sel = $("parity-trial-select");
     const tactTrials = TRIALS.filter((t) => t.has_tactile && t.num_frames > 0);
     sel.innerHTML = tactTrials.length
-      ? tactTrials.map((t) => `<option value="${t.trial_id}">${t.title} (${t.num_frames}帧)</option>`).join("")
+      ? tactTrials.map((t) => `<option value="${t.trial_id}">${t.title} (${t.num_frames}帧${t.has_paired_sim ? "·含仿真" : ""})</option>`).join("")
       : `<option value="">未发现含触觉的真机包</option>`;
+
+    const jSel = $("joint-audit-trial-select");
+    if (jSel) {
+      const sysTrials = TRIALS.filter((t) => t.source_format === "sysid_jsonl" && t.num_frames > 15);
+      jSel.innerHTML = sysTrials.length
+        ? sysTrials.map((t) => `<option value="${t.trial_id}">${t.title} (${t.num_frames}帧)</option>`).join("")
+        : `<option value="">未发现空载 SysID 扫频日志</option>`;
+    }
 
     if (keepActiveId) {
       await selectTrial(keepActiveId);
@@ -670,14 +797,45 @@
       $("real2sim-parity-tbody").innerHTML = `<tr><td colspan="2" class="muted">尚未配对仿真，可点击下方按钮在 RevoLab 中复现</td></tr>`;
     }
 
-    // 折叠区：初始化元数据
+    // 折叠区：初始化元数据 + 顶部核心实机配置摘要（MIT PD / Profile / 掌心指腹 / AW / 故障）
     const ih = ACTIVE_TRIAL.init_health || {};
-    const ihEntries = Object.entries(ih).filter(([, v]) => v !== null && v !== undefined);
+    const cfgRows = [];
+    if (ih.mit_kp_summary) cfgRows.push(["MIT kp / kd", `${ih.mit_kp_summary} / ${ih.mit_kd_summary || "—"}`]);
+    if (ih.hardware_profile) cfgRows.push(["关节 Profile", ih.hardware_profile]);
+    if (ih.anti_windup_margin_deg != null) {
+      const awAct = ih.anti_windup_active_pct != null ? ` (触发 ${ih.anti_windup_active_pct}%)` : "";
+      cfgRows.push(["防积分饱和 AW", `${ih.anti_windup_margin_deg}°${awAct}`]);
+    }
+    if (ih.arm_alignment_status) {
+      const rv = Array.isArray(ih.arm_rotvec) ? ` [${ih.arm_rotvec.join(", ")}]` : "";
+      cfgRows.push(["手臂对齐", `${ih.arm_alignment_status}${rv}`]);
+    }
+    if (ih.motor_fault_frames) cfgRows.push(["电机故障/碰撞", `${ih.motor_fault_frames} 帧 ⚠`]);
+    if (ih.init_temp_max_c != null) cfgRows.push(["初始最高温", `${ih.init_temp_max_c} °C`]);
+    if ($("trial-cfg-tbody")) {
+      $("trial-cfg-tbody").innerHTML = cfgRows.length
+        ? cfgRows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")
+        : `<tr><td colspan="2" class="muted">无额外 MIT / 手臂配置记录</td></tr>`;
+    }
+    renderPadChips($("replay-pad-strip"), ih.palm_pad_hit_pct, "%");
+
+    const ihEntries = Object.entries(ih).filter(([, v]) => v !== null && v !== undefined && typeof v !== "object");
     $("init-health-tbody").innerHTML = ihEntries.length
       ? ihEntries.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")
       : `<tr><td colspan="2" class="muted">无初始化记录</td></tr>`;
 
-    // 精简异常列表（最多展示 6 条高价值片段，带中文类型标签）
+    // 填充 21 关节波形选择器并拉取所选关节完整曲线
+    const jSel = $("scope-joint-select");
+    if (jSel && ACTIVE_TRIAL.joint_order) {
+      const defIdx = ACTIVE_TRIAL.joint_order.indexOf("right_thumb_MCP_joint");
+      if (SCOPE_JOINT_IDX >= ACTIVE_TRIAL.joint_order.length) SCOPE_JOINT_IDX = defIdx >= 0 ? defIdx : 0;
+      jSel.innerHTML = ACTIVE_TRIAL.joint_order.map((jn, i) =>
+        `<option value="${i}" ${i === SCOPE_JOINT_IDX ? "selected" : ""}>${jn.replace("right_", "").replace("_joint", "")}</option>`
+      ).join("");
+      await loadScopeJointSeries(SCOPE_JOINT_IDX);
+    }
+
+    // 分组可展开异常列表（取消 .slice(0, 6) 截断，按异常类型归类）
     const anomTypeCn = {
       init_grasp_error: "初始抓握偏心",
       joint_tracking_lag: "关节跟踪滞后",
@@ -685,33 +843,80 @@
       tactile_blank: "五指触觉全空",
       finger_zero_touch: "单指全程零触觉",
       bus_timing_jitter: "总线通信抖动",
+      motor_fault_or_collision: "电机故障/碰撞锁存",
+      palm_contact_real: "实机掌心触发",
     };
-    const anoms = (ACTIVE_TRIAL.anomalies || []).slice(0, 6);
-    $("anomaly-list").innerHTML = anoms.length
-      ? anoms.map((a, idx) => `<div class="anomaly-row ${a.severity}" data-idx="${idx}">
-          <div class="mono"><b>${anomTypeCn[a.type] || a.type}</b> · ${a.t_start}s–${a.t_end}s</div>
-          <div class="muted">${a.message}</div>
-        </div>`).join("")
-      : `<div class="muted">未检出明显异常</div>`;
-
-    $("anomaly-list").querySelectorAll(".anomaly-row").forEach((el) => {
-      el.addEventListener("click", () => {
-        const a = anoms[Number(el.dataset.idx)];
-        seekFrame(a.frame_start);
-        $("slice-t0").value = Math.max(0, a.t_start - 0.5).toFixed(2);
-        $("slice-t1").value = Math.min(ACTIVE_TRIAL.duration_s, a.t_end + 0.5).toFixed(2);
-        updateSliceWindowHud();
+    const allAnoms = ACTIVE_TRIAL.anomalies || [];
+    if (!allAnoms.length) {
+      $("anomaly-list").innerHTML = `<div class="muted">未检出明显异常</div>`;
+    } else {
+      const byType = new Map();
+      allAnoms.forEach((a, idx) => {
+        if (!byType.has(a.type)) byType.set(a.type, []);
+        byType.get(a.type).push({ ...a, _idx: idx });
       });
-    });
+      $("anomaly-list").innerHTML = Array.from(byType.entries()).map(([tp, items], gIdx) => {
+        const hasCrit = items.some((x) => x.severity === "critical");
+        const rowsHtml = items.map((a) => `
+          <div class="anomaly-row ${a.severity}" data-idx="${a._idx}">
+            <div class="mono"><b>${a.t_start}s–${a.t_end}s</b> (#${a.frame_start}–${a.frame_end})</div>
+            <div class="muted">${a.message}</div>
+          </div>`).join("");
+        return `<details class="anom-group" ${gIdx < 2 || hasCrit ? "open" : ""}>
+          <summary>
+            <span>${anomTypeCn[tp] || tp}</span>
+            <span class="badge ${hasCrit ? "danger" : "warn"} mono">${items.length}</span>
+          </summary>
+          <div class="anom-group-items">${rowsHtml}</div>
+        </details>`;
+      }).join("");
+      $("anomaly-list").querySelectorAll(".anomaly-row").forEach((el) => {
+        el.addEventListener("click", () => {
+          const a = allAnoms[Number(el.dataset.idx)];
+          seekFrame(a.frame_start);
+          $("slice-t0").value = Math.max(0, a.t_start - 0.5).toFixed(2);
+          $("slice-t1").value = Math.min(ACTIVE_TRIAL.duration_s, a.t_end + 0.5).toFixed(2);
+          updateSliceWindowHud();
+        });
+      });
+    }
+
+    // 渲染人工打标事件列表（点击直达对应帧）
+    const evs = ACTIVE_TRIAL.events || [];
+    if ($("replay-events-list")) {
+      $("replay-events-list").innerHTML = evs.length
+        ? evs.map((ev, i) => `<div class="anomaly-row" style="border-left-color:#38bdf8;" data-ev-idx="${i}">
+            <b>[事件 #${ev.frame ?? "?"} · ${ev.elapsed_s ?? 0}s]</b> ${ev.label} ${ev.detail || ""}
+          </div>`).join("")
+        : "";
+      $("replay-events-list").querySelectorAll("[data-ev-idx]").forEach((el) => {
+        el.addEventListener("click", () => {
+          const ev = evs[Number(el.dataset.evIdx)];
+          if (ev && ev.frame != null) seekFrame(Number(ev.frame));
+        });
+      });
+    }
 
     renderAnomalyBar();
     renderScopes();
     if (ACTIVE_TRIAL.num_frames > 0) {
-      // 若有配对物体仿真且未指定帧，默认定位到中段有接触交互的帧（如第 75 帧）方便一眼看到旋转效果
       const initIdx = targetFrame !== null
         ? targetFrame
         : (ACTIVE_TRIAL.has_sim_object && ACTIVE_TRIAL.num_frames > 80 ? 75 : 0);
       await seekFrame(initIdx);
+    }
+  }
+
+  async function loadScopeJointSeries(jointIdx) {
+    SCOPE_JOINT_IDX = Number(jointIdx) || 0;
+    if (!ACTIVE_TRIAL || ACTIVE_TRIAL.num_frames === 0) {
+      SCOPE_JOINT_DATA = null;
+      return;
+    }
+    const res = await fetch(`/api/trials/${encodeURIComponent(ACTIVE_TRIAL.trial_id)}/joint_series/${SCOPE_JOINT_IDX}`);
+    if (res.ok) {
+      SCOPE_JOINT_DATA = await res.json();
+      renderScopes();
     }
   }
 
@@ -788,6 +993,22 @@
         <td class="num">${r.cur != null ? r.cur.toFixed(0) : "—"}</td>
       </tr>`).join("");
 
+    if ($("replay-frame-flags")) {
+      const flagParts = [];
+      if (ACTIVE_FRAME_DATA.motor_fault) flagParts.push("⚠ 电机故障/碰撞");
+      if (ACTIVE_FRAME_DATA.anti_windup_clamped && ACTIVE_FRAME_DATA.anti_windup_clamped.length) {
+        flagParts.push(`AW限幅: ${ACTIVE_FRAME_DATA.anti_windup_clamped.join(",")}`);
+      }
+      if (ACTIVE_FRAME_DATA.palm_pads_delta) {
+        const hitPads = Object.entries(ACTIVE_FRAME_DATA.palm_pads_delta)
+          .filter(([, v]) => v > 120)
+          .map(([k, v]) => `${k}=${v.toFixed(0)}`);
+        if (hitPads.length) flagParts.push(`当前帧触压: ${hitPads.join(" ")}`);
+      }
+      $("replay-frame-flags").textContent = flagParts.join(" · ");
+      $("replay-frame-flags").style.color = ACTIVE_FRAME_DATA.motor_fault ? "#f87171" : "#f59e0b";
+    }
+
     renderScopes();
   }
 
@@ -804,6 +1025,14 @@
       ctx.fillStyle = a.severity === "critical" ? "rgba(220,38,38,0.72)" : "rgba(217,119,6,0.6)";
       ctx.fillRect(x0, 2, x1 - x0, h - 4);
     });
+    // Overlay recorded human events as bright cyan ticks
+    (ACTIVE_TRIAL.events || []).forEach((ev) => {
+      const tEv = ev.elapsed_s != null ? Number(ev.elapsed_s) : (ev.frame != null ? Number(ev.frame) / Math.max(ACTIVE_TRIAL.rate_hz || 20, 1) : null);
+      if (tEv == null || !Number.isFinite(tEv)) return;
+      const x = Math.max(1, Math.min(w - 2, (tEv / dur) * w));
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillRect(x - 1, 0, 2.5, h);
+    });
   }
 
   function renderScopes() {
@@ -817,9 +1046,10 @@
     const ts = s.t_s || [];
     if (ts.length < 2) return;
     const dur = Math.max(ts[ts.length - 1], 1e-3);
-    const padL = 52, padR = 12, padT = 6, padB = 14;
+    const padL = 56, padR = 12, padT = 4, padB = 12;
     const plotW = Math.max(20, w - padL - padR);
-    const trackH = (h - padT - padB) / 3;
+    const numTracks = 4;
+    const trackH = (h - padT - padB) / numTracks;
 
     const s0 = Number($("slice-t0").value) || 0, s1 = Number($("slice-t1").value) || 0;
     const sx0 = padL + (Math.min(s0, s1) / dur) * plotW;
@@ -828,25 +1058,31 @@
     ctx.fillRect(sx0, padT, Math.max(2, sx1 - sx0), h - padT - padB);
 
     function drawTrack(idx, label, curves, yMaxHint) {
-      const yTop = padT + idx * trackH + 3;
-      const th = trackH - 8;
+      const yTop = padT + idx * trackH + 2;
+      const th = Math.max(12, trackH - 5);
       ctx.strokeStyle = "rgba(255,255,255,0.06)";
       ctx.strokeRect(padL, yTop, plotW, th);
 
       let ymax = yMaxHint || 1;
-      curves.forEach((c) => c.vals.forEach((v) => { if (Math.abs(v) > ymax) ymax = Math.abs(v); }));
-      const ymin = curves.some((c) => c.vals.some((v) => v < 0)) ? -ymax : 0;
+      let ymin = 0;
+      curves.forEach((c) => c.vals.forEach((v) => {
+        if (v > ymax) ymax = v;
+        if (v < ymin) ymin = v;
+      }));
+      if (ymin < 0 && ymax < Math.abs(ymin)) ymax = Math.abs(ymin);
 
       ctx.fillStyle = "#9aa5b6";
       ctx.font = "10px monospace";
-      ctx.fillText(label, 4, yTop + 11);
-      ctx.fillText(ymax.toFixed(0), 4, yTop + 23);
+      ctx.fillText(label, 4, yTop + 10);
+      ctx.fillText(ymax.toFixed(0), 4, yTop + 21);
 
       curves.forEach((c) => {
+        if (!c.vals || !c.vals.length) return;
         ctx.strokeStyle = c.color;
-        ctx.lineWidth = 1.3;
+        ctx.lineWidth = c.width || 1.25;
         ctx.beginPath();
         c.vals.forEach((v, k) => {
+          if (k >= ts.length) return;
           const x = padL + (ts[k] / dur) * plotW;
           const y = yTop + th - ((v - ymin) / Math.max(ymax - ymin, 1e-6)) * th;
           if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
@@ -855,25 +1091,28 @@
       });
 
       let lx = padL + plotW - 4;
-      ctx.font = "10px sans-serif";
+      ctx.font = "9.5px sans-serif";
       ctx.textAlign = "right";
       for (let ci = curves.length - 1; ci >= 0; ci--) {
         const c = curves[ci];
-        if (!c.name) continue;
+        if (!c.name || !c.vals || !c.vals.length) continue;
         ctx.fillStyle = c.color;
-        ctx.fillText(c.name, lx, yTop + 11);
-        lx -= ctx.measureText(c.name).width + 10;
+        ctx.fillText(c.name, lx, yTop + 10);
+        lx -= ctx.measureText(c.name).width + 9;
       }
       ctx.textAlign = "left";
     }
 
-    const hasPairedSim = s.thumb_mcp_q_sim_deg && s.thumb_mcp_q_sim_deg.length > 0;
-    if (hasPairedSim) {
-      drawTrack(0, "拇指°", [
-        { name: "目标", vals: s.thumb_mcp_target_deg || [], color: "rgba(226,232,240,0.55)" },
-        { name: "实机", vals: s.thumb_mcp_q_real_deg || [], color: "#38bdf8" },
-        { name: "仿真", vals: s.thumb_mcp_q_sim_deg || [], color: "#f97316" },
-      ], 45);
+    // Track 0: Selectable 21-DoF joint (target / real / sim)
+    const jd = SCOPE_JOINT_DATA;
+    if (jd && jd.q_real_deg && jd.q_real_deg.length) {
+      const shortLbl = jd.joint_name.replace("right_", "").replace("_joint", "").slice(0, 7) + "°";
+      const jCurves = [
+        { name: "目标", vals: jd.target_deg || [], color: "rgba(226,232,240,0.55)" },
+        { name: "实机", vals: jd.q_real_deg || [], color: "#38bdf8" },
+      ];
+      if (jd.q_sim_deg && jd.q_sim_deg.length) jCurves.push({ name: "仿真", vals: jd.q_sim_deg, color: "#f97316" });
+      drawTrack(0, shortLbl, jCurves, 30);
     } else {
       drawTrack(0, "偏差°", [
         { name: "最大偏差", vals: s.max_abs_err_deg || [], color: "#f59e0b" },
@@ -881,25 +1120,38 @@
       ], 15);
     }
 
-    if (s.sim_total_active_taxels && s.sim_total_active_taxels.length) {
-      drawTrack(1, "触觉数", [
-        { name: "仿真触发", vals: s.sim_total_active_taxels, color: "#ef4444" },
-        { name: "实机触发", vals: s.real_total_active_taxels || [], color: "#38bdf8" },
-      ], 30);
-    } else if (s.peak_current_ma && s.peak_current_ma.length) {
-      drawTrack(1, "电流mA", [{ name: "峰值mA", vals: s.peak_current_ma, color: "#f97316" }], 600);
+    // Track 1: Current mA (ALWAYS independent, never overwritten by tactile)
+    if (s.peak_current_ma && s.peak_current_ma.length) {
+      const curCurves = [{ name: "全手峰值", vals: s.peak_current_ma, color: "#f97316" }];
+      if (jd && jd.current_ma && jd.current_ma.length) {
+        curCurves.push({ name: "所选关节", vals: jd.current_ma, color: "#38bdf8" });
+      }
+      drawTrack(1, "电流mA", curCurves, 600);
     } else {
-      const fAct = s.finger_active_taxels || {};
-      drawTrack(1, "触觉数", FINGERS.map((f) => ({ name: FINGER_CN[f], vals: fAct[f] || [], color: FINGER_COLORS[f] })), 10);
+      drawTrack(1, "最大差°", [{ name: "全手最大偏差", vals: s.max_abs_err_deg || [], color: "#f59e0b" }], 15);
     }
 
+    // Track 2: Tactile active taxels (real vs sim, or 5 fingers)
+    if (s.sim_total_active_taxels && s.sim_total_active_taxels.length) {
+      drawTrack(2, "触觉数", [
+        { name: "仿真触发", vals: s.sim_total_active_taxels, color: "#ef4444" },
+        { name: "实机触发", vals: s.real_total_active_taxels || [], color: "#38bdf8" },
+      ], 25);
+    } else if (s.real_total_active_taxels && s.real_total_active_taxels.length) {
+      const fAct = s.finger_active_taxels || {};
+      drawTrack(2, "触觉数", FINGERS.map((f) => ({ name: FINGER_CN[f], vals: fAct[f] || [], color: FINGER_COLORS[f] })), 10);
+    } else {
+      drawTrack(2, "动作RMS", [{ name: "Action RMS", vals: s.action_rms || [], color: "#a855f7" }], 1.0);
+    }
+
+    // Track 3: Sim object speed vs command (or loop lag ms)
     if (s.sim_obj_speed_rad_s && s.sim_obj_speed_rad_s.length) {
-      drawTrack(2, "转速ωz", [
+      drawTrack(3, "转速ωz", [
         { name: "目标指令", vals: s.command_rad_s || [], color: "rgba(226,232,240,0.55)" },
         { name: "仿真物体ωz", vals: s.sim_obj_speed_rad_s, color: "#f97316" },
       ], 1.0);
     } else {
-      drawTrack(2, "延时ms", [{ name: "通信延时", vals: s.loop_lag_ms || [], color: "#2dd4bf" }], 25);
+      drawTrack(3, "延时ms", [{ name: "通信延时", vals: s.loop_lag_ms || [], color: "#2dd4bf" }], 25);
     }
 
     if (ACTIVE_FRAME_DATA) {
@@ -1040,15 +1292,101 @@
     await loadTrialVault(ACTIVE_TRIAL ? ACTIVE_TRIAL.trial_id : null);
   }
 
-  // ---------- 工作区 3：触觉标定实验 ----------
+  // ---------- 工作区 3：触觉标定实验（4步向导 + 持久化恢复） ----------
   function syncCalibPointMax() {
     const finger = $("calib-finger").value;
     const maxPt = finger === "thumb" ? 31 : 21;
     const inp = $("calib-point-id");
     if (inp) {
       inp.max = maxPt;
-      if (Number(inp.value) > maxPt) inp.value = 1;
+      if (Number(inp.value) > maxPt || Number(inp.value) < 1) inp.value = 1;
     }
+    renderCalibFingerPills();
+    // If this finger already has a real calibrated result, display its gates & CAD; otherwise draw live guide CAD
+    const realRes = CALIB_STATUS && CALIB_STATUS.real_results ? CALIB_STATUS.real_results[finger] : null;
+    if (realRes) {
+      LAST_CALIB_DATA = { source: "real_persisted", result: realRes, response_matrix_preview: null };
+      renderCalibResult(LAST_CALIB_DATA);
+    } else {
+      renderCalibCADGuide(finger);
+      clearCalibMatrixPlaceholder(finger);
+    }
+  }
+
+  function clearCalibMatrixPlaceholder(finger) {
+    const canvas = $("calib-matrix-canvas");
+    if (!canvas) return;
+    const { ctx, w, h } = fitCanvas(canvas);
+    ctx.fillStyle = "#0c0f14";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#64748b";
+    ctx.font = "12px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(`等待 ${FINGER_CN[finger]} 实测矩阵求解`, w * 0.5, h * 0.5 - 6);
+    ctx.font = "11px monospace";
+    ctx.fillText("采满全部点位或导入实测 JSON 后展示对角矩阵", w * 0.5, h * 0.5 + 14);
+    ctx.textAlign = "left";
+  }
+
+  function renderCalibFingerPills() {
+    const el = $("calib-finger-pills");
+    if (!el || !CALIB_STATUS) return;
+    const curFinger = $("calib-finger").value;
+    const passedMap = CALIB_STATUS.real_calibrated_fingers || {};
+    const sessMap = CALIB_STATUS.live_sessions || {};
+    const doneCount = FINGERS.filter((f) => passedMap[f] === true).length;
+
+    el.innerHTML = FINGERS.map((f) => {
+      const tot = f === "thumb" ? 31 : 21;
+      const cap = sessMap[f] ? sessMap[f].captured_count : 0;
+      const passed = passedMap[f] === true;
+      const cls = [
+        "fp-pill",
+        f === curFinger ? "selected" : "",
+        passed ? "done" : (cap > 0 ? "partial" : ""),
+      ].filter(Boolean).join(" ");
+      return `<div class="${cls}" data-finger="${f}" title="${FINGER_CN[f]}: 已采 ${cap}/${tot}${passed ? " (已通过)" : ""}">
+        <div>${FINGER_CN[f].slice(0, 1)}</div>
+        <div>${passed ? "✓" : `${cap}/${tot}`}</div>
+      </div>`;
+    }).join("");
+    el.querySelectorAll(".fp-pill").forEach((p) => {
+      p.addEventListener("click", () => {
+        $("calib-finger").value = p.dataset.finger;
+        syncCalibPointMax();
+      });
+    });
+
+    if ($("calib-export-progress")) {
+      $("calib-export-progress").textContent = `五指实测完成度：${doneCount}/5 指${doneCount === 5 ? "（可导出 verified: true）" : "（未满 5 指将拦截提醒）"}`;
+      $("calib-export-progress").style.color = doneCount === 5 ? "#10b981" : "#f59e0b";
+    }
+    // Update 4-step wizard bar states
+    const wiz = $("calib-wizard-bar");
+    if (wiz) {
+      const hasBase = Boolean(CALIB_STATUS.baseline_active);
+      const anyCap = Object.values(sessMap).some((s) => s.captured_count > 0) || doneCount > 0;
+      const steps = wiz.querySelectorAll(".wiz-step");
+      const states = [
+        hasBase ? "done" : "active",
+        doneCount === 5 ? "done" : (hasBase ? "active" : ""),
+        doneCount === 5 ? "done" : (anyCap ? "active" : ""),
+        doneCount === 5 ? "active" : "",
+      ];
+      steps.forEach((stEl, idx) => {
+        stEl.className = `wiz-step ${states[idx] || ""}`;
+      });
+    }
+  }
+
+  async function refreshCalibStatus() {
+    try {
+      const res = await fetch("/api/calibration/status");
+      if (!res.ok) return;
+      CALIB_STATUS = await res.json();
+      renderCalibFingerPills();
+      syncCalibPointMax();
+    } catch (_) {}
   }
 
   async function runCalibSim() {
@@ -1064,7 +1402,7 @@
     renderCalibResult(LAST_CALIB_DATA);
   }
 
-  async function captureLiveCalibPoint() {
+  async function captureLiveCalibPoint(fromAutoLatch = false) {
     const finger = $("calib-finger").value;
     const ptId = Number($("calib-point-id").value) || 1;
     const res = await fetch("/api/calibration/live/capture_point", {
@@ -1079,9 +1417,23 @@
       st.textContent = d.detail || "捕获失败";
       return;
     }
+    playBeep(fromAutoLatch ? 1046 : 880, 85);
     st.style.color = "#10b981";
-    st.textContent = `${FINGER_CN[finger]} #${d.official_sensor_id} 已捕获（峰值 ${d.peak_max} @SDK#${d.peak_channel_1based}）· 进度 ${d.captured_count}/${d.total_taxels}`;
-    if (ptId < d.total_taxels) $("calib-point-id").value = ptId + 1;
+    st.textContent = `${FINGER_CN[finger]} #${d.official_sensor_id} 已捕获${fromAutoLatch ? " [自动锁存]" : ""}（峰值 ${d.peak_max} @SDK#${d.peak_channel_1based}）· 进度 ${d.captured_count}/${d.total_taxels}`;
+
+    // Advance to next uncaptured point ID cleanly
+    const capSet = new Set(d.captured_ids || []);
+    let nextId = null;
+    for (let k = ptId + 1; k <= d.total_taxels; k++) {
+      if (!capSet.has(k)) { nextId = k; break; }
+    }
+    if (nextId === null) {
+      for (let k = 1; k <= d.total_taxels; k++) {
+        if (!capSet.has(k)) { nextId = k; break; }
+      }
+    }
+    if (nextId !== null) $("calib-point-id").value = nextId;
+    await refreshCalibStatus();
   }
 
   async function solveLiveCalibFinger() {
@@ -1099,11 +1451,12 @@
       return;
     }
     LAST_CALIB_DATA = d;
+    await refreshCalibStatus();
     renderCalibResult(LAST_CALIB_DATA);
     st.style.color = d.result.passed ? "#10b981" : "#f59e0b";
     st.textContent = d.result.passed
-      ? `${FINGER_CN[finger]} 实测双射通过门控并已应用到实时通道映射`
-      : `${FINGER_CN[finger]} 存在异常点位 [${d.result.flagged_official_ids.join(", ")}]，请重采对应点`;
+      ? `${FINGER_CN[finger]} 实测双射通过门控并已持久化保存`
+      : `${FINGER_CN[finger]} 存在异常点位 [${d.result.flagged_official_ids.join(", ")}]，请点击对应红点重采`;
   }
 
   async function resetLiveCalibFinger() {
@@ -1116,6 +1469,7 @@
     $("calib-point-id").value = 1;
     $("calib-live-status").style.color = "";
     $("calib-live-status").textContent = `${FINGER_CN[finger]} 实测采点已清空（0 点）`;
+    await refreshCalibStatus();
   }
 
   async function uploadRealMatrixJson(file) {
@@ -1139,7 +1493,9 @@
         st.textContent = `实测矩阵求解失败：${d.detail}`;
         return;
       }
+      $("calib-finger").value = d.result.finger;
       LAST_CALIB_DATA = d;
+      await refreshCalibStatus();
       renderCalibResult(LAST_CALIB_DATA);
       st.style.color = d.result.passed ? "#10b981" : "#f59e0b";
       st.textContent = `已导入实测矩阵 (${FINGER_CN[d.result.finger]})：${d.result.passed ? "通过全部 3 重门控" : "门控拦截，需检查标红点"}`;
@@ -1164,9 +1520,74 @@
       outEl.textContent = d.detail || "阈值标定失败";
       return;
     }
-    const parts = FINGERS.map((f) => `${FINGER_CN[f]} ${d.per_finger[f].median_on}/${d.per_finger[f].median_off} (σ=${d.per_finger[f].median_noise_std})`);
+    const parts = FINGERS.map((f) => {
+      const pf = d.per_finger[f];
+      return `${FINGER_CN[f]} ${pf.median_on}/${pf.median_off} (σ=${pf.median_noise_std}, 活跃${pf.active_taxels}/${pf.total_taxels})`;
+    });
     outEl.style.color = "#10b981";
-    outEl.textContent = `接触帧 ${d.contact_frames}/${d.total_frames} · 活跃点 ${d.active_taxels_observed}/115\n中位 on/off: ${parts.join(" · ")}`;
+    outEl.textContent = `空载基线来源：${d.unloaded_source}\n总活跃点 ${d.active_taxels_observed}/115\n${parts.join("\n")}`;
+  }
+
+  async function runRealParity() {
+    const trialId = $("parity-trial-select").value;
+    const tb = $("real-parity-tbody");
+    if (!trialId || !tb) return;
+    const res = await fetch("/api/calibration/parity/real", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ trial_id: trialId }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      tb.innerHTML = `<tr><td colspan="2" style="color:#f87171;">${d.detail || "验收失败"}</td></tr>`;
+      return;
+    }
+    const ov = d.overall;
+    const rows = [
+      ["配对仿真源", d.sim_paired_source || "PhysX"],
+      ["触觉 IoU / F1 (↑)", `${ov.taxel_iou} / ${ov.taxel_f1}`],
+      ["激活面积比 仿/实 (→1)", `${ov.area_ratio_sim_over_real}× (${ov.mean_active_taxels_sim}/${ov.mean_active_taxels_real})`],
+      ["平均 CoP 误差 mm (↓)", ov.mean_cop_error_mm != null ? `${ov.mean_cop_error_mm} mm` : "—"],
+    ];
+    FINGERS.forEach((f) => {
+      const pf = d.per_finger[f];
+      rows.push([
+        `${FINGER_CN[f]} AFR差 / CoP`,
+        `${pf.afr_gap >= 0 ? "+" : ""}${(pf.afr_gap * 100).toFixed(1)}% · ${pf.cop_error_mm != null ? pf.cop_error_mm + "mm" : "—"}`,
+      ]);
+    });
+    tb.innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td class="num">${v}</td></tr>`).join("");
+  }
+
+  async function runJointAudit() {
+    const trialId = $("joint-audit-trial-select") ? $("joint-audit-trial-select").value : "";
+    const outEl = $("joint-audit-result");
+    if (!trialId) {
+      outEl.style.color = "#f59e0b";
+      outEl.textContent = "未选择 SysID 空载扫频日志（如 real100.jsonl）。";
+      return;
+    }
+    outEl.style.color = "#9aa5b6";
+    outEl.textContent = "正在拟合每关节零偏并审计 3 种速度估计源...";
+    const res = await fetch("/api/calibration/joints/audit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ trial_id: trialId, fit_scale: false, window_ms: 35.0 }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      outEl.style.color = "#f87171";
+      outEl.textContent = d.detail || "关节标定审计失败";
+      return;
+    }
+    LAST_JOINT_AUDIT_YAML = d.profile_yaml || "";
+    if ($("btn-dl-joint-yaml")) $("btn-dl-joint-yaml").style.display = LAST_JOINT_AUDIT_YAML ? "inline-flex" : "none";
+    const va = d.velocity_audit || {};
+    const vLines = Object.entries(va).map(([k, v]) => `${k}: RMSE=${v.rmse_rad_s} rad/s, 反向=${v.sign_error_pct}%`);
+    const topOff = [...(d.per_joint || [])].sort((a, b) => Math.abs(b.offset_deg) - Math.abs(a.offset_deg)).slice(0, 4);
+    const oLines = topOff.map((j) => `${j.sdk_motor}(${j.joint.replace("right_", "").replace("_joint", "")}): ${j.offset_deg >= 0 ? "+" : ""}${j.offset_deg}°`);
+    outEl.style.color = "#10b981";
+    outEl.textContent = `帧数 ${d.frames} (稳态 ${d.steady_frames}) · 最大拟合零偏 ${d.max_offset_deg}°\n速度源审计:\n  ${vLines.join("\n  ")}\nTop 零偏:\n  ${oLines.join(" · ")}`;
   }
 
   function renderCalibResult(data) {
@@ -1194,46 +1615,72 @@
       : "无异常 — 全部点位通过严格双射与空间单调检验。";
     $("calib-flagged").style.color = r.flagged_official_ids.length ? "#f87171" : "#10b981";
 
-    renderCalibCAD(r);
-    renderCalibMatrix(data.response_matrix_preview, r);
+    renderCalibCADGuide(r.finger, r.flagged_official_ids);
+    if (data.response_matrix_preview) {
+      renderCalibMatrix(data.response_matrix_preview, r);
+    } else {
+      clearCalibMatrixPlaceholder(r.finger);
+    }
   }
 
-  function renderCalibCAD(r) {
+  function renderCalibCADGuide(finger, flaggedIds = []) {
     const canvas = $("calib-cad-canvas");
     if (!canvas || !META) return;
     const { ctx, w, h } = fitCanvas(canvas);
     ctx.fillStyle = "#0c0f14";
     ctx.fillRect(0, 0, w, h);
 
-    const fMeta = META.hardware.fingers[r.finger];
+    const fMeta = META.hardware.fingers[finger];
+    if (!fMeta) return;
     const uv = fMeta.uv_mm;
-    $("calib-cad-meta").textContent = `${FINGER_CN[r.finger]} · ${uv.length}点 · 最小间距 ${fMeta.nn_pitch_min_mm}mm`;
+    const sess = (CALIB_STATUS && CALIB_STATUS.live_sessions) ? CALIB_STATUS.live_sessions[finger] : null;
+    const capSet = new Set(sess ? sess.captured_ids : []);
+    const flaggedSet = new Set(flaggedIds || []);
+    const targetId = Number($("calib-point-id") ? $("calib-point-id").value : 1);
+    const isPassed = CALIB_STATUS && CALIB_STATUS.real_calibrated_fingers && CALIB_STATUS.real_calibrated_fingers[finger] === true;
+    $("calib-cad-meta").textContent = `${FINGER_CN[finger]} · 已采 ${capSet.size}/${uv.length} · 间距 ${fMeta.nn_pitch_min_mm}mm`;
 
     let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
     uv.forEach(([u, v]) => {
       if (u < minU) minU = u; if (u > maxU) maxU = u;
       if (v < minV) minV = v; if (v > maxV) maxV = v;
     });
-    const sc = Math.min((w - 60) / Math.max(maxU - minU, 1), (h - 60) / Math.max(maxV - minV, 1));
+    const sc = Math.min((w - 64) / Math.max(maxU - minU, 1), (h - 64) / Math.max(maxV - minV, 1));
     const midU = (minU + maxU) * 0.5, midV = (minV + maxV) * 0.5;
-    const flaggedSet = new Set(r.flagged_official_ids);
-    const rNode = Math.max(5.8, Math.min(9.2, sc * 1.02));
+    const rNode = Math.max(6.2, Math.min(10.0, sc * 1.04));
 
+    const hitboxes = [];
     uv.forEach(([u, v], i) => {
       const px = w * 0.5 + (u - midU) * sc;
       const py = h * 0.5 - (v - midV) * sc;
       const offId = fMeta.official_ids[i];
+      hitboxes.push({ offId, px, py, r: rNode + 4 });
       const bad = flaggedSet.has(offId);
-      ctx.fillStyle = bad ? "rgba(220,38,38,0.35)" : "rgba(16,185,129,0.22)";
-      ctx.strokeStyle = bad ? "#f87171" : "#10b981";
-      ctx.lineWidth = 1.4;
+      const isTgt = offId === targetId;
+      const isCap = capSet.has(offId) || isPassed;
+
+      if (isTgt) {
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(px, py, rNode + 4.5, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.fillStyle = bad
+        ? "rgba(220,38,38,0.40)"
+        : (isCap ? "rgba(16,185,129,0.28)" : (isTgt ? "rgba(56,189,248,0.28)" : "rgba(255,255,255,0.05)"));
+      ctx.strokeStyle = bad ? "#f87171" : (isTgt ? "#38bdf8" : (isCap ? "#10b981" : "#475569"));
+      ctx.lineWidth = isTgt ? 2.0 : 1.3;
       ctx.beginPath(); ctx.arc(px, py, rNode, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = "#e6ebf3";
+
+      ctx.fillStyle = isCap || isTgt || bad ? "#f8fafc" : "#94a3b8";
       ctx.font = rNode < 7.8 ? "600 8px monospace" : "600 9.5px monospace";
       ctx.textAlign = "center";
       ctx.fillText(String(offId), px, py + 3);
     });
     ctx.textAlign = "left";
+    ctx.fillStyle = "#9aa5b6";
+    ctx.font = "10px sans-serif";
+    ctx.fillText("青圈=当前目标点 · 绿=已采/通过 · 红=异常重测 · 灰=待采（点击点位切换）", 10, h - 10);
+    CALIB_CAD_HITBOXES = hitboxes;
   }
 
   function renderCalibMatrix(rawMat, r) {
@@ -1292,6 +1739,53 @@
     $("parity-tbody").innerHTML = rows.map(([m, a, b]) => `<tr><td>${m}</td><td class="num">${a}</td><td class="num">${b}</td></tr>`).join("");
   }
 
+  async function loadLiveProfilesAndTail() {
+    try {
+      const pRes = await fetch("/api/live/profiles");
+      if (pRes.ok) {
+        const pd = await pRes.json();
+        const pSel = $("live-profile-select");
+        if (pSel) {
+          pSel.innerHTML = (pd.profiles || []).map((p) => {
+            const offCnt = Object.keys(p.nonzero_offsets_deg || {}).length;
+            const note = offCnt ? ` (${offCnt}项非零偏移)` : "";
+            return `<option value="${p.path}" ${p.path === pd.active_path ? "selected" : ""}>${p.name}${note}</option>`;
+          }).join("");
+        }
+      }
+    } catch (_) {}
+    try {
+      const tRes = await fetch("/api/live/tail_candidates");
+      if (tRes.ok) {
+        const td = await tRes.json();
+        const tSel = $("live-tail-select");
+        if (tSel) {
+          tSel.innerHTML = `<option value="">自动跟踪最新写入的 .jsonl</option>` +
+            (td.candidates || []).map((c) => `<option value="${c.path}">${c.name} (${c.size_kb} KB)</option>`).join("");
+        }
+      }
+    } catch (_) {}
+  }
+
+  async function uploadDroppedJsonl(file) {
+    if (!file || !file.name.endsWith(".jsonl")) {
+      alert("请拖入 .jsonl 格式的 Revo3 日志文件。");
+      return;
+    }
+    const content = await file.text();
+    const res = await fetch("/api/trials/upload", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename: file.name, content }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      alert(d.detail || "JSONL 加载失败");
+      return;
+    }
+    await loadTrialVault(d.trial_id, false);
+  }
+
   // ---------- 事件绑定 ----------
   function initListeners() {
     document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -1303,11 +1797,66 @@
         if (btn.dataset.tab === "replay" && ACTIVE_TRIAL) {
           setTimeout(() => { renderAnomalyBar(); renderScopes(); if (ACTIVE_FRAME_DATA) seekFrame(ACTIVE_FRAME_IDX); }, 20);
         }
-        if (btn.dataset.tab === "calib" && LAST_CALIB_DATA) {
-          setTimeout(() => renderCalibResult(LAST_CALIB_DATA), 20);
+        if (btn.dataset.tab === "calib") {
+          setTimeout(() => refreshCalibStatus(), 20);
         }
       });
     });
+
+    // Narrow-screen sidebar collapse toggles
+    if ($("btn-toggle-left")) {
+      $("btn-toggle-left").addEventListener("click", () => {
+        document.querySelectorAll(".workspace").forEach((w) => w.classList.toggle("hide-left"));
+        setTimeout(() => { renderScopes(); renderAnomalyBar(); if (ACTIVE_FRAME_DATA) redrawReplay3D(); }, 30);
+      });
+    }
+    if ($("btn-toggle-right")) {
+      $("btn-toggle-right").addEventListener("click", () => {
+        document.querySelectorAll(".workspace").forEach((w) => w.classList.toggle("hide-right"));
+        setTimeout(() => { renderScopes(); renderAnomalyBar(); if (ACTIVE_FRAME_DATA) redrawReplay3D(); }, 30);
+      });
+    }
+
+    // Modal & embedded Chinese Guide
+    if ($("btn-close-modal")) $("btn-close-modal").addEventListener("click", closeModal);
+    if ($("studio-modal")) {
+      $("studio-modal").addEventListener("click", (e) => { if (e.target === $("studio-modal")) closeModal(); });
+    }
+    if ($("btn-open-guide")) {
+      $("btn-open-guide").addEventListener("click", async () => {
+        openModal("Revo3 Studio 中文使用指南", "正在加载 docs/USER_GUIDE_ZH.md ...");
+        try {
+          const r = await fetch("/api/docs/guide");
+          $("modal-body").textContent = await r.text();
+        } catch (err) {
+          $("modal-body").textContent = `加载指南失败：${err}`;
+        }
+      });
+    }
+
+    // Drag-and-drop JSONL onto trial vault
+    const dz = $("vault-drop-zone");
+    const fi = $("vault-file-input");
+    if (dz && fi) {
+      dz.addEventListener("click", () => fi.click());
+      fi.addEventListener("change", (e) => {
+        if (e.target.files && e.target.files[0]) uploadDroppedJsonl(e.target.files[0]);
+        e.target.value = "";
+      });
+      dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drop-active"); });
+      dz.addEventListener("dragleave", () => dz.classList.remove("drop-active"));
+      dz.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dz.classList.remove("drop-active");
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+          uploadDroppedJsonl(e.dataTransfer.files[0]);
+        }
+      });
+    }
+
+    if ($("scope-joint-select")) {
+      $("scope-joint-select").addEventListener("change", (e) => loadScopeJointSeries(Number(e.target.value)));
+    }
 
     bindOrbit($("live-3d-canvas"), camLive, () => {
       if (LAST_LIVE_FRAME) renderHand3D($("live-3d-canvas"), camLive, LAST_LIVE_FRAME.fk, LAST_LIVE_FRAME.fk_target, LAST_LIVE_FRAME.touch_bits_115, { showTarget: $("chk-live-ghost").checked });
@@ -1339,15 +1888,27 @@
       LIVE_PAUSED = !LIVE_PAUSED;
       $("btn-live-pause").textContent = LIVE_PAUSED ? "恢复刷新" : "暂停刷新";
     });
+    $("live-mode-select").addEventListener("change", () => {
+      const m = $("live-mode-select").value;
+      if ($("live-hw-fields")) $("live-hw-fields").style.display = m === "hardware" ? "block" : "none";
+      if ($("live-tail-fields")) $("live-tail-fields").style.display = m === "tail" ? "block" : "none";
+      if (m === "tail") loadLiveProfilesAndTail();
+    });
     $("btn-live-connect").addEventListener("click", async () => {
+      const mode = $("live-mode-select").value;
+      const tailCustom = $("live-tail-custom") ? $("live-tail-custom").value.trim() : "";
+      const tailSel = $("live-tail-select") ? $("live-tail-select").value : "";
       const res = await fetch("/api/live/mode", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          mode: $("live-mode-select").value,
-          backend: $("live-backend-select") ? $("live-backend-select").value : "stark",
+          mode,
+          backend: $("live-backend-select") ? $("live-backend-select").value : "revo3",
           port: $("live-port").value.trim() || null,
-          slave_id: Number($("live-slave").value) || 126,
+          slave_id: Number($("live-slave").value) || 127,
+          baudrate: Number($("live-baud") ? $("live-baud").value : 5000000) || 5000000,
+          profile_path: $("live-profile-select") ? $("live-profile-select").value : "",
+          tail_path: mode === "tail" ? (tailCustom || tailSel || null) : null,
         }),
       });
       const d = await res.json();
@@ -1355,34 +1916,58 @@
       $("live-conn-msg").style.color = d.error ? "#f87171" : (d.warning ? "#f59e0b" : "#10b981");
     });
 
-    if ($("btn-baseline-capture")) {
-      $("btn-baseline-capture").addEventListener("click", async () => {
-        $("live-baseline-msg").textContent = "正在采集 20 帧空载基线...";
-        const res = await fetch("/api/live/baseline/capture?frames=20", { method: "POST" });
-        const d = await res.json();
-        if (res.ok) {
-          $("live-baseline-msg").style.color = "#10b981";
-          $("live-baseline-msg").textContent = `空载基线已锁存 (${d.frames}帧 · σ中位=${d.baseline_std_median})`;
-        } else {
-          $("live-baseline-msg").style.color = "#f87171";
-          $("live-baseline-msg").textContent = d.detail || "基线采集失败";
+    if ($("btn-live-health")) {
+      $("btn-live-health").addEventListener("click", async () => {
+        openModal("设备只读健康体检", "正在读取设备状态（仅读寄存器，不下发任何运动指令）...");
+        try {
+          const r = await fetch("/api/live/health");
+          const d = await r.json();
+          $("modal-body").textContent = JSON.stringify(d, null, 2);
+        } catch (err) {
+          $("modal-body").textContent = `读取失败：${err}`;
         }
       });
     }
+
+    async function doBaselineCapture(msgEl) {
+      if (msgEl) { msgEl.style.color = "#9aa5b6"; msgEl.textContent = "正在采集 20 帧空载基线（请确保五指悬空无接触）..."; }
+      const res = await fetch("/api/live/baseline/capture?frames=20", { method: "POST" });
+      const d = await res.json();
+      if (res.ok) {
+        if (msgEl) {
+          msgEl.style.color = "#10b981";
+          msgEl.textContent = `空载基线已锁存 (${d.frames}帧 · σ中位=${d.baseline_std_median})`;
+        }
+        await refreshCalibStatus();
+      } else if (msgEl) {
+        msgEl.style.color = "#f87171";
+        msgEl.textContent = d.detail || "基线采集失败";
+      }
+    }
+    if ($("btn-baseline-capture")) $("btn-baseline-capture").addEventListener("click", () => doBaselineCapture($("live-baseline-msg")));
+    if ($("btn-calib-baseline")) $("btn-calib-baseline").addEventListener("click", () => doBaselineCapture($("calib-live-status")));
     if ($("btn-baseline-clear")) {
       $("btn-baseline-clear").addEventListener("click", async () => {
         await fetch("/api/live/baseline/clear", { method: "POST" });
         $("live-baseline-msg").style.color = "";
         $("live-baseline-msg").textContent = "基线状态：未扣零（原始 ADC 直判）";
+        await refreshCalibStatus();
       });
     }
 
     $("btn-rec-toggle").addEventListener("click", async () => {
       const isRec = $("btn-rec-toggle").classList.contains("recording");
       if (isRec) {
-        await fetch("/api/live/record/stop", { method: "POST" });
-        loadTrialVault();
+        const res = await fetch("/api/live/record/stop", { method: "POST" });
+        const d = await res.json();
+        LAST_REC_TRIAL_ID = d.trial_id || null;
+        if ($("btn-open-last-rec")) {
+          $("btn-open-last-rec").style.display = LAST_REC_TRIAL_ID ? "inline-flex" : "none";
+        }
+        await loadTrialVault(null, true);
       } else {
+        LAST_REC_TRIAL_ID = null;
+        if ($("btn-open-last-rec")) $("btn-open-last-rec").style.display = "none";
         await fetch("/api/live/record/start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1390,9 +1975,27 @@
         });
       }
     });
+    if ($("btn-open-last-rec")) {
+      $("btn-open-last-rec").addEventListener("click", async () => {
+        if (!LAST_REC_TRIAL_ID) return;
+        document.querySelector('.tab-btn[data-tab="replay"]').click();
+        await loadTrialVault(LAST_REC_TRIAL_ID, false);
+      });
+    }
 
     $("btn-th-apply").addEventListener("click", async () => {
-      await fetch(`/api/live/thresholds?on=${encodeURIComponent($("th-on").value)}&off=${encodeURIComponent($("th-off").value)}`, { method: "POST" });
+      const res = await fetch(`/api/live/thresholds?on=${encodeURIComponent($("th-on").value)}&off=${encodeURIComponent($("th-off").value)}`, { method: "POST" });
+      const d = await res.json();
+      const el = $("live-th-msg");
+      if (el) {
+        if (res.ok) {
+          el.style.color = "#10b981";
+          el.textContent = `已应用阈值：开=${d.threshold_on} / 关=${d.threshold_off}`;
+        } else {
+          el.style.color = "#f87171";
+          el.textContent = `应用失败：${d.detail || "要求 关 < 开"}`;
+        }
+      }
     });
 
     async function sendEventTag(label) {
@@ -1411,7 +2014,7 @@
     });
 
     // 回放与复现控制
-    $("btn-refresh-trials").addEventListener("click", () => loadTrialVault(ACTIVE_TRIAL ? ACTIVE_TRIAL.trial_id : null));
+    $("btn-refresh-trials").addEventListener("click", () => loadTrialVault(ACTIVE_TRIAL ? ACTIVE_TRIAL.trial_id : null, true));
     $("vault-search").addEventListener("input", renderVaultList);
     $("chk-show-empty").addEventListener("change", renderVaultList);
     $("btn-play").addEventListener("click", togglePlay);
@@ -1430,7 +2033,7 @@
     $("replay-scopes-canvas").addEventListener("click", (e) => {
       if (!ACTIVE_TRIAL || ACTIVE_TRIAL.num_frames === 0) return;
       const rect = e.target.getBoundingClientRect();
-      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 52) / Math.max(10, rect.width - 64)));
+      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 56) / Math.max(10, rect.width - 68)));
       const s = ACTIVE_TRIAL.series || {};
       const ts = s.t_s || [];
       const fIdx = s.frame_indices || [];
@@ -1475,9 +2078,20 @@
     $("btn-run-gui").addEventListener("click", () => triggerRevolabReplay(true));
     if ($("btn-stop-bridge")) $("btn-stop-bridge").addEventListener("click", stopActiveBridgeJob);
 
+    // 标定页事件
     $("calib-finger").addEventListener("change", syncCalibPointMax);
+    $("calib-point-id").addEventListener("input", () => renderCalibCADGuide($("calib-finger").value));
+    $("calib-cad-canvas").addEventListener("click", (e) => {
+      const rect = e.target.getBoundingClientRect();
+      const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+      const hit = CALIB_CAD_HITBOXES.find((b) => Math.hypot(mx - b.px, my - b.py) <= b.r);
+      if (hit) {
+        $("calib-point-id").value = hit.offId;
+        renderCalibCADGuide($("calib-finger").value);
+      }
+    });
     $("btn-calib-sim").addEventListener("click", runCalibSim);
-    if ($("btn-calib-capture-pt")) $("btn-calib-capture-pt").addEventListener("click", captureLiveCalibPoint);
+    if ($("btn-calib-capture-pt")) $("btn-calib-capture-pt").addEventListener("click", () => captureLiveCalibPoint(false));
     if ($("btn-calib-live-solve")) $("btn-calib-live-solve").addEventListener("click", solveLiveCalibFinger);
     if ($("btn-calib-live-reset")) $("btn-calib-live-reset").addEventListener("click", resetLiveCalibFinger);
     if ($("calib-matrix-file")) {
@@ -1487,20 +2101,61 @@
       });
     }
     if ($("btn-calib-thresholds")) $("btn-calib-thresholds").addEventListener("click", runCurrentThresholdsFromTrial);
+    if ($("btn-real-parity")) $("btn-real-parity").addEventListener("click", runRealParity);
+    if ($("btn-download-th-yaml")) {
+      $("btn-download-th-yaml").addEventListener("click", () => window.open("/api/calibration/thresholds.yaml", "_blank"));
+    }
+    if ($("btn-apply-th-live")) {
+      $("btn-apply-th-live").addEventListener("click", async () => {
+        const res = await fetch("/api/calibration/thresholds/apply_live", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ use_per_taxel: true }),
+        });
+        const d = await res.json();
+        const el = $("calib-th-result");
+        if (res.ok) {
+          $("th-on").value = d.threshold_on;
+          $("th-off").value = d.threshold_off;
+          el.style.color = "#10b981";
+          el.textContent = `已将 115 点独立滞回阈值回填实时监控（中位 on=${d.threshold_on} / off=${d.threshold_off}）`;
+        } else {
+          el.style.color = "#f87171";
+          el.textContent = d.detail || "回填失败";
+        }
+      });
+    }
+    if ($("btn-run-joint-audit")) $("btn-run-joint-audit").addEventListener("click", runJointAudit);
+    if ($("btn-dl-joint-yaml")) {
+      $("btn-dl-joint-yaml").addEventListener("click", () => {
+        if (!LAST_JOINT_AUDIT_YAML) return;
+        const blob = new Blob([LAST_JOINT_AUDIT_YAML], { type: "text/yaml;charset=utf-8" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "revo3_profile_calibrated.yaml";
+        a.click();
+      });
+    }
     $("btn-run-parity").addEventListener("click", runParityDemo);
     $("btn-download-map").addEventListener("click", async () => {
       const stRes = await fetch("/api/calibration/status");
       const st = await stRes.json();
-      const hasReal = Object.keys(st.real_calibrated_fingers || {}).length > 0;
-      if (hasReal) {
+      const realMap = st.real_calibrated_fingers || {};
+      const realCount = Object.keys(realMap).length;
+      if (st.complete_5_fingers) {
         window.open("/api/calibration/sensor_map.yaml", "_blank");
+      } else if (realCount > 0) {
+        const missing = FINGERS.filter((f) => realMap[f] !== true).map((f) => FINGER_CN[f]).join("、");
+        const ok = window.confirm(`当前仅完成 ${realCount}/5 指（未完成：${missing}）。\n确认导出“部分排查版（verified: false，不建议直接上真机）”的 sensor_map.yaml 吗？`);
+        if (ok) window.open("/api/calibration/sensor_map.yaml?allow_partial=true", "_blank");
       } else {
-        const ok = window.confirm("当前尚未完成真实硬件标定，仅运行了算法模拟演示。\n确认下载“仅限演示（verified: false，严禁上真机）”的样例 YAML 吗？");
+        const ok = window.confirm("当前尚未完成真实硬件标定。\n确认下载“仅限算法演示（verified: false，严禁上真机）”的样例 YAML 吗？");
         if (ok) window.open("/api/calibration/sensor_map.yaml?allow_demo=true", "_blank");
       }
     });
 
     window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { closeModal(); return; }
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
       if ($("ws-live").classList.contains("active")) {
         const keyMap = { "1": "speed_drop", "2": "edge_jam", "3": "touch_blank", "4": "object_slip", "5": "recovered" };
@@ -1511,6 +2166,8 @@
         if (e.key === "ArrowRight") { stopPlay(); seekFrame(ACTIVE_FRAME_IDX + 1); }
         if (e.key === "[" && ACTIVE_FRAME_DATA) { $("slice-t0").value = ACTIVE_FRAME_DATA.t_s.toFixed(2); updateSliceWindowHud(); }
         if (e.key === "]" && ACTIVE_FRAME_DATA) { $("slice-t1").value = ACTIVE_FRAME_DATA.t_s.toFixed(2); updateSliceWindowHud(); }
+      } else if ($("ws-calib").classList.contains("active")) {
+        if (e.key === " ") { e.preventDefault(); captureLiveCalibPoint(false); }
       }
     });
   }
@@ -1519,10 +2176,12 @@
     const res = await fetch("/api/meta");
     META = await res.json();
     initListeners();
+    if ($("live-hw-fields")) $("live-hw-fields").style.display = "none";
     connectLiveWS();
+    await loadLiveProfilesAndTail();
     await loadRevolabStatus();
     await loadTrialVault();
-    await runCalibSim();
+    await refreshCalibStatus();
 
     const params = new URLSearchParams(window.location.search);
     const tab = params.get("tab");

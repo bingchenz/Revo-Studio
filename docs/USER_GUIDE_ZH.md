@@ -169,4 +169,13 @@ REVOLAB_ROOT=/path/to/RevoLab PYTHONPATH=. python -m revo3_studio --port 8765
 3. **真机闭环部署与采集**：
    - 在真机站按 `deploy/revo3` 规范完成 `--validate-only` / `--dry-run` 预检后运行策略，自动落盘 JSONL 试验包。
 4. **回放复盘与 AI 切片排障**：
-   - 将真机 JSONL 同步至本地并通过 Revo3 Studio“仿真对齐回放”加载 → 定位异常片段 → 一键导出 AI 故障切片（`slice_summary.md` + `slice_data.npz`）驱动下一轮定量迭代。
+   - 将真机 JSONL 同步至本地（或直接拖放到左侧试验列表）→ 查看 MIT `kp/kd`、掌心/五指指腹触压、防积分饱和 `AW` 与四轨同步波形（支持切换全部 21 自由度）→ 定位分组异常与人工事件标记 → 一键导出含配对仿真与 CoP 误差的 AI 故障切片（`slice_summary.md` + `slice_data.npz`）。
+
+---
+
+## 7. v0.3 新增核心能力速查
+
+- **Live-Tail 运行中策略监控**：实时监控页选择 `Live-Tail 跟踪运行中 JSONL`，无需抢占 RS485 串口即可在策略闭环跑机期间实时观察 `实测 q vs 目标 target`、偏差、电流、掌心/指腹触压与 `anti_windup` 状态。
+- **硬件契约对齐与只读体检**：默认支持 `bc-revo3-sdk (slave_id=127, 5 Mbps)`、可选加载 `Revo3Profile YAML`（默认四指 MPR `scale=-1`、零偏全 `0`），使用滑窗线性回归速度估计器替代损坏的 SDK 原始速度寄存器，并提供只读“设备体检”按钮（零运动下发）。
+- **单人免手点 115 点标定向导 + 断点续采**：标定进度与五指结果自动持久化至 `recordings/calibration_state.json`；支持点击 CAD 点阵跳点、**空格键捕获**及**自动稳态锁存（带蜂鸣提示与自动跳至下一未采点）**；导出 `sensor_map.yaml` 时未满 5 指强制拦截提醒。
+- **真机空载分指电流阈值与离线关节标定**：电流阈值标定优先读取 `initialization.touch_baseline` 真 40 帧空载基线并按**分指电机电流**独立标定，支持导出 `tactile_thresholds.yaml` 与一键回填实时监控；同步内置离线 SysID 扫频关节零偏与速度源 RMSE 审计工具。

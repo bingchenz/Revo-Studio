@@ -127,7 +127,7 @@ def export_fault_slice(
         a for a in trial.anomalies if not (a["t_end"] < t0 or a["t_start"] > t1)
     ]
 
-    # 1. Save slice_data.npz
+    # 1. Save slice_data.npz (including paired PhysX sim & palm/pad arrays when present)
     npz_payload: dict[str, Any] = {
         "t_s": ts,
         "q_rad": q,
@@ -144,6 +144,45 @@ def export_fault_slice(
         npz_payload["touch_bits"] = t_bits
     if cmd is not None:
         npz_payload["command_rad_s"] = cmd
+    if trial.palm_pad_delta:
+        for pname, parr in trial.palm_pad_delta.items():
+            npz_payload[f"pad_delta_{pname.lower()}"] = parr[idx]
+    if trial.anti_windup_count is not None:
+        npz_payload["anti_windup_count"] = trial.anti_windup_count[idx]
+
+    sim_window_summary: dict[str, Any] | None = None
+    if trial.sim_q_rad is not None:
+        sim_q = trial.sim_q_rad[idx]
+        npz_payload["sim_q_rad"] = sim_q
+        q_diff_deg = np.rad2deg(np.abs(q - sim_q))
+        sim_window_summary = {
+            "source": trial.sim_paired_source,
+            "mean_q_diff_deg": round(float(q_diff_deg.mean()), 2),
+            "max_q_diff_deg": round(float(q_diff_deg.max()), 2),
+        }
+        if trial.sim_touch_bits is not None:
+            sim_bits = trial.sim_touch_bits[idx]
+            npz_payload["sim_touch_bits"] = sim_bits
+            if t_bits is not None and hand_model is not None:
+                from .tactile_calibration import evaluate_binary_tactile_parity
+
+                try:
+                    sim_window_summary["tactile_parity"] = evaluate_binary_tactile_parity(t_bits, sim_bits, hand_model)
+                except Exception:
+                    pass
+        if trial.sim_obj_speed_rad_s is not None:
+            sim_spd = trial.sim_obj_speed_rad_s[idx]
+            npz_payload["sim_obj_speed_rad_s"] = sim_spd
+            sim_window_summary["mean_obj_speed_rad_s"] = round(float(sim_spd.mean()), 3)
+            sim_window_summary["min_obj_speed_rad_s"] = round(float(sim_spd.min()), 3)
+        if trial.sim_object is not None:
+            sim_tilt = trial.sim_object["tilt_deg"][idx]
+            sim_palm = trial.sim_object["palm_contact"][idx]
+            npz_payload["sim_obj_tilt_deg"] = sim_tilt
+            npz_payload["sim_palm_contact"] = sim_palm
+            sim_window_summary["max_obj_tilt_deg"] = round(float(sim_tilt.max()), 2)
+            sim_window_summary["palm_contact_frames"] = int(np.sum(sim_palm))
+
     npz_path = slice_dir / "slice_data.npz"
     np.savez_compressed(npz_path, **npz_payload)
 
@@ -156,6 +195,8 @@ def export_fault_slice(
         "top_tracking_joints": top_tracking_joints,
         "top_current_joints": top_current_joints,
         "tactile": tactile_stats,
+        "sim_window_parity": sim_window_summary,
+        "trial_sim_parity": trial.sim_parity_summary,
         "overlapping_anomalies": overlapping_anomalies,
     }
     report_path = slice_dir / "anomaly_report.json"
@@ -229,8 +270,35 @@ def export_fault_slice(
             md_lines.append(
                 f"| `{f}` | {fs['active_frame_pct']:.1f}% | {fs['mean_active_taxels']:.2f} | {fs['raw_peak_sdk']} |"
             )
+    if sim_window_summary is not None:
+        md_lines.extend(
+            [
+                "",
+                "## 5. Paired PhysX Real2Sim Alignment (Window)",
+                f"- Source: `{sim_window_summary.get('source')}` | Mean/Max |q_sim - q_real|: `{sim_window_summary.get('mean_q_diff_deg')}` / `{sim_window_summary.get('max_q_diff_deg')}` deg",
+            ]
+        )
+        if "mean_obj_speed_rad_s" in sim_window_summary:
+            md_lines.append(
+                f"- Sim Object ωz (mean/min): `{sim_window_summary['mean_obj_speed_rad_s']}` / `{sim_window_summary['min_obj_speed_rad_s']}` rad/s"
+            )
+        if "max_obj_tilt_deg" in sim_window_summary:
+            md_lines.append(
+                f"- Sim Object Max Tilt: `{sim_window_summary['max_obj_tilt_deg']}` deg | Sim Palm Contact Frames: `{sim_window_summary['palm_contact_frames']}/{len(idx)}`"
+            )
+        tp = sim_window_summary.get("tactile_parity")
+        if tp:
+            ov = tp["overall"]
+            md_lines.append(
+                f"- Window Binary Tactile Parity: IoU=`{ov['taxel_iou']}`, F1=`{ov['taxel_f1']}`, Area(Sim/Real)=`{ov['area_ratio_sim_over_real']}x`, Mean CoP Error=`{ov['mean_cop_error_mm']}` mm"
+            )
+            md_lines.extend(["| Finger | IoU | Area Real/Sim | AFR Gap (Sim-Real) | CoP Err (mm) |", "|---|---:|---:|---:|---:|"])
+            for f, fs in tp["per_finger"].items():
+                md_lines.append(
+                    f"| `{f}` | {fs['iou']:.3f} | {fs['area_real_mean']:.1f} / {fs['area_sim_mean']:.1f} | {fs['afr_gap']:+.3f} | {fs['cop_error_mm']} |"
+                )
     if overlapping_anomalies:
-        md_lines.extend(["", "## 5. Auto-Detected Anomalies in Window"])
+        md_lines.extend(["", "## 6. Auto-Detected Anomalies in Window"])
         for a in overlapping_anomalies:
             md_lines.append(f"- **[{a['severity'].upper()}] `{a['type']}`** (`{a['t_start']:.2f}s–{a['t_end']:.2f}s`): {a['message']}")
     summary_path = slice_dir / "slice_summary.md"

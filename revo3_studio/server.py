@@ -17,7 +17,8 @@ from pydantic import BaseModel, Field
 
 from .fault_slice import export_fault_slice
 from .hardware_spec import FINGER_TIP_COUNTS, FINGERS, PACKAGE_ROOT, Revo3HandModel
-from .live_source import LiveRevo3Manager
+from .joint_calibration import audit_joint_sweep_jsonl
+from .live_source import LiveRevo3Manager, parse_profile_yaml
 from .probe_stl import generate_all_probes
 from .revolab_replay_bridge import (
     REPO_ROOT,
@@ -29,9 +30,11 @@ from .tactile_calibration import (
     BijectionVerificationResult,
     evaluate_binary_tactile_parity,
     export_sensor_map_yaml,
+    export_tactile_thresholds_yaml,
     simulate_finger_press_matrix,
     solve_and_verify_finger_bijection,
     solve_current_referenced_thresholds,
+    solve_per_finger_current_thresholds,
 )
 from .trial_loader import LoadedTrial, discover_jsonl_files, load_trial_jsonl
 
@@ -52,9 +55,31 @@ class EventTagRequest(BaseModel):
 class ModeSwitchRequest(BaseModel):
     mode: str = "mock"
     port: str | None = None
-    slave_id: int = 126
+    slave_id: int = 127
     baudrate: int = 5000000
-    backend: str = "stark"
+    backend: str = "revo3"
+    profile_path: str | None = None
+    tail_path: str | None = None
+
+
+class TrialUploadRequest(BaseModel):
+    filename: str
+    content: str
+
+
+class JointAuditRequest(BaseModel):
+    trial_id: str | None = None
+    jsonl_content: str | None = None
+    fit_scale: bool = False
+    window_ms: float = 35.0
+
+
+class RealParityRequest(BaseModel):
+    trial_id: str
+
+
+class ApplySolvedThresholdsRequest(BaseModel):
+    use_per_taxel: bool = True
 
 
 class SliceExportRequest(BaseModel):
@@ -127,7 +152,7 @@ def create_app(
     recordings_dir: Path | None = None,
     probes_dir: Path | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="Revo3 Studio — Universal U21T Workbench", version="0.2.0")
+    app = FastAPI(title="Revo3 Studio — Universal U21T Workbench", version="0.3.0")
     hand_model = Revo3HandModel()
 
     default_dirs: list[Path] = []
@@ -161,7 +186,87 @@ def create_app(
     calib_results: dict[str, BijectionVerificationResult] = {}
     demo_calib_results: dict[str, BijectionVerificationResult] = {}
     live_calib_sessions: dict[str, dict[str, Any]] = {}
+    last_solved_thresholds: dict[str, Any] = {}
     replay_jobs: dict[str, dict[str, Any]] = {}
+
+    calib_state_path = rec_dir / "calibration_state.json"
+
+    def _save_calib_state() -> None:
+        payload = {
+            "schema": "revo3_studio_calib_state_v1",
+            "live_sessions": {
+                f: {
+                    "rows": {str(k): v for k, v in sess["rows"].items()},
+                    "baseline_std": sess["baseline_std"],
+                }
+                for f, sess in live_calib_sessions.items()
+            },
+            "calib_results": {
+                f: {
+                    "finger": r.finger,
+                    "module_id": r.module_id,
+                    "n_taxels": r.n_taxels,
+                    "sdk_channel_ids_1based": r.sdk_channel_ids_1based,
+                    "passed": r.passed,
+                    "gate_bijection": r.gate_bijection,
+                    "gate_snr_and_separation": r.gate_snr_and_separation,
+                    "gate_spatial_monotonicity": r.gate_spatial_monotonicity,
+                    "min_snr": r.min_snr,
+                    "min_separation_ratio": r.min_separation_ratio,
+                    "spearman_r_dist_crosstalk": r.spearman_r_dist_crosstalk,
+                    "fitted_psf_sigma_mm": r.fitted_psf_sigma_mm,
+                    "psf_fit_r2": r.psf_fit_r2,
+                    "flagged_official_ids": r.flagged_official_ids,
+                    "per_taxel_diagnostics": r.per_taxel_diagnostics,
+                }
+                for f, r in calib_results.items()
+            },
+            "last_solved_thresholds": last_solved_thresholds,
+        }
+        tmp = calib_state_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(calib_state_path)
+
+    def _load_calib_state() -> None:
+        if not calib_state_path.exists():
+            return
+        try:
+            raw = json.loads(calib_state_path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        for f, sess in (raw.get("live_sessions") or {}).items():
+            if f in FINGERS and isinstance(sess, dict):
+                rows_int = {int(k): v for k, v in (sess.get("rows") or {}).items()}
+                live_calib_sessions[f] = {"rows": rows_int, "baseline_std": sess.get("baseline_std") or [1.0] * FINGER_TIP_COUNTS[f]}
+        for f, rd in (raw.get("calib_results") or {}).items():
+            if f in FINGERS and isinstance(rd, dict):
+                try:
+                    res = BijectionVerificationResult(
+                        finger=str(rd["finger"]),
+                        module_id=int(rd["module_id"]),
+                        n_taxels=int(rd["n_taxels"]),
+                        sdk_channel_ids_1based=[int(x) for x in rd["sdk_channel_ids_1based"]],
+                        passed=bool(rd["passed"]),
+                        gate_bijection=bool(rd["gate_bijection"]),
+                        gate_snr_and_separation=bool(rd["gate_snr_and_separation"]),
+                        gate_spatial_monotonicity=bool(rd["gate_spatial_monotonicity"]),
+                        min_snr=float(rd["min_snr"]),
+                        min_separation_ratio=float(rd["min_separation_ratio"]),
+                        spearman_r_dist_crosstalk=float(rd["spearman_r_dist_crosstalk"]),
+                        fitted_psf_sigma_mm=float(rd["fitted_psf_sigma_mm"]),
+                        psf_fit_r2=float(rd["psf_fit_r2"]),
+                        flagged_official_ids=[int(x) for x in rd.get("flagged_official_ids") or []],
+                        per_taxel_diagnostics=list(rd.get("per_taxel_diagnostics") or []),
+                    )
+                    calib_results[f] = res
+                    if res.passed:
+                        live_mgr.apply_sensor_map(f, res.sdk_channel_ids_1based)
+                except Exception:
+                    continue
+        if isinstance(raw.get("last_solved_thresholds"), dict):
+            last_solved_thresholds.update(raw["last_solved_thresholds"])
+
+    _load_calib_state()
 
     # Single-producer latest-frame-wins WebSocket fan-out (loop-safe, zero backpressure deadlock, zero duplicate polling)
     ws_subs: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]] = set()
@@ -265,7 +370,7 @@ def create_app(
         probe_specs_path = probe_out_dir / "revo3_probe_specs.json"
         probe_specs = json.loads(probe_specs_path.read_text()) if probe_specs_path.exists() else {}
         return {
-            "version": "0.2.0",
+            "version": "0.3.0",
             "hardware": hand_model.export_metadata(),
             "data_dirs": [str(d) for d in default_dirs],
             "slices_dir": str(slice_out_dir),
@@ -273,7 +378,59 @@ def create_app(
             "probe_specs": probe_specs,
         }
 
+    @app.get("/api/docs/guide", response_class=PlainTextResponse)
+    def api_docs_guide():
+        guide_path = PACKAGE_ROOT / "docs/USER_GUIDE_ZH.md"
+        if guide_path.exists():
+            return guide_path.read_text(encoding="utf-8")
+        return "# Revo3 Studio 使用指南\n未找到 docs/USER_GUIDE_ZH.md。"
+
     # ---------- Workspace 1: Live Console ----------
+    @app.get("/api/live/profiles")
+    def api_live_profiles():
+        profiles: list[dict[str, Any]] = [
+            {
+                "name": "内置 YJL 默认 (MPR=-1, 零偏=0)",
+                "path": "",
+                "nonzero_offsets_deg": {},
+                "flipped_joints": ["little_MPR", "ring_MPR", "middle_MPR", "index_MPR"],
+            }
+        ]
+        cfg_dir = REPO_ROOT / "deploy/revo3/config"
+        if cfg_dir.exists():
+            for p in sorted(cfg_dir.glob("revo3_right*.yaml")):
+                if "tactile" in p.name or "sensor_map" in p.name:
+                    continue
+                try:
+                    info = parse_profile_yaml(p)
+                    profiles.append(
+                        {
+                            "name": p.name,
+                            "path": str(p.resolve()),
+                            "nonzero_offsets_deg": info["nonzero_offsets_deg"],
+                            "baudrate": info["baudrate"],
+                            "slave_id": info["slave_id"],
+                        }
+                    )
+                except Exception:
+                    continue
+        return {"active_profile": live_mgr.profile_name, "active_path": live_mgr.profile_path or "", "profiles": profiles}
+
+    @app.get("/api/live/health")
+    async def api_live_health():
+        return await live_mgr.read_device_health_snapshot()
+
+    @app.get("/api/live/tail_candidates")
+    def api_tail_candidates():
+        paths = discover_jsonl_files(default_dirs, max_depth=3)[:25]
+        return {
+            "active_tail_path": str(live_mgr.tail_path) if live_mgr.tail_path else None,
+            "candidates": [
+                {"name": f"{p.parent.name}/{p.name}", "path": str(p), "size_kb": round(p.stat().st_size / 1024.0, 1)}
+                for p in paths
+            ],
+        }
+
     @app.post("/api/live/mode")
     async def api_live_mode(req: ModeSwitchRequest):
         return await live_mgr.switch_mode(
@@ -282,6 +439,9 @@ def create_app(
             slave_id=req.slave_id,
             baudrate=req.baudrate,
             backend=req.backend,
+            profile_path=req.profile_path,
+            tail_path=req.tail_path,
+            tail_search_dirs=default_dirs,
         )
 
     @app.post("/api/live/baseline/capture")
@@ -302,7 +462,12 @@ def create_app(
     @app.post("/api/live/record/stop")
     def api_record_stop():
         res = live_mgr.stop_recording()
-        _refresh_trials()
+        summaries = _refresh_trials()
+        rec_path = res.get("path")
+        if rec_path:
+            matched = next((s for s in summaries if s["path"] == str(Path(rec_path).resolve())), None)
+            if matched:
+                res["trial_id"] = matched["trial_id"]
         return res
 
     @app.post("/api/live/event")
@@ -314,16 +479,16 @@ def create_app(
         return {
             "threshold_on": live_mgr.threshold_on,
             "threshold_off": live_mgr.threshold_off,
+            "per_taxel": live_mgr.threshold_on_115 is not None,
             "baseline_active": live_mgr.baseline_mean_115 is not None,
         }
 
     @app.post("/api/live/thresholds")
     def api_set_thresholds(on: float = Query(120.0), off: float = Query(70.0)):
-        if off >= on:
-            raise HTTPException(status_code=400, detail="threshold_off must be strictly less than threshold_on")
-        live_mgr.threshold_on = float(on)
-        live_mgr.threshold_off = float(off)
-        return {"threshold_on": live_mgr.threshold_on, "threshold_off": live_mgr.threshold_off}
+        try:
+            return live_mgr.set_thresholds(on=on, off=off)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @app.websocket("/ws/live")
     async def ws_live(websocket: WebSocket):
@@ -356,8 +521,57 @@ def create_app(
 
     # ---------- Workspace 2: Replay & Fault Inspector ----------
     @app.get("/api/trials")
-    def api_list_trials():
-        return {"trials": _refresh_trials()}
+    def api_list_trials(refresh: bool = Query(False)):
+        return {"trials": _refresh_trials(force=refresh)}
+
+    @app.post("/api/trials/upload")
+    def api_upload_trial(req: TrialUploadRequest):
+        safe_name = Path(req.filename).name
+        if not safe_name.endswith(".jsonl"):
+            raise HTTPException(status_code=400, detail="仅支持上传 .jsonl 格式的 Revo3 日志文件")
+        up_dir = rec_dir / "uploaded"
+        up_dir.mkdir(parents=True, exist_ok=True)
+        dest = up_dir / safe_name
+        if dest.exists():
+            dest = up_dir / f"{dest.stem}_{uuid.uuid4().hex[:6]}.jsonl"
+        dest.write_text(req.content, encoding="utf-8")
+        try:
+            tr = load_trial_jsonl(dest)
+        except Exception as exc:
+            dest.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail=f"JSONL 解析失败: {exc}")
+        trial_cache[tr.trial_id] = tr
+        return {"trial_id": tr.trial_id, "title": tr.title, "num_frames": tr.num_frames, "path": str(dest)}
+
+    @app.get("/api/trials/{trial_id}/joint_series/{joint_idx}")
+    def api_get_trial_joint_series(trial_id: str, joint_idx: int, max_points: int = Query(1200, ge=100, le=8000)):
+        if trial_id not in trial_cache:
+            _refresh_trials()
+        tr = trial_cache.get(trial_id)
+        if tr is None:
+            raise HTTPException(status_code=404, detail=f"Unknown trial_id: {trial_id}")
+        n = tr.num_frames
+        if not 0 <= joint_idx < len(tr.joint_order):
+            raise HTTPException(status_code=400, detail=f"joint_idx must be in 0..{len(tr.joint_order)-1}")
+        stride = max(1, (n + max_points - 1) // max_points) if n > 0 else 1
+        idx = np.arange(0, n, stride, dtype=np.int64)
+        return {
+            "joint_idx": joint_idx,
+            "joint_name": tr.joint_order[joint_idx],
+            "q_real_deg": np.round(np.rad2deg(tr.q_rad[idx, joint_idx]), 2).tolist() if n else [],
+            "target_deg": np.round(np.rad2deg(tr.target_rad[idx, joint_idx]), 2).tolist() if n else [],
+            "q_sim_deg": (
+                np.round(np.rad2deg(tr.sim_q_rad[idx, joint_idx]), 2).tolist()
+                if (tr.sim_q_rad is not None and n)
+                else []
+            ),
+            "err_deg": np.round(np.rad2deg(tr.target_rad[idx, joint_idx] - tr.q_rad[idx, joint_idx]), 2).tolist() if n else [],
+            "current_ma": (
+                np.round(tr.current_ma[idx, joint_idx], 1).tolist()
+                if (tr.current_ma is not None and n)
+                else []
+            ),
+        }
 
     @app.get("/api/trials/{trial_id}")
     def api_get_trial(trial_id: str, max_points: int = Query(1200, ge=100, le=8000)):
@@ -428,6 +642,8 @@ def create_app(
             "anomalies": tr.anomalies,
             "anomaly_badges": tr.anomaly_badges,
             "events": tr.events,
+            "has_unloaded_baseline": tr.unloaded_touch_baseline is not None,
+            "has_palm_pads": tr.palm_pad_delta is not None,
             "series": {
                 "frame_indices": idx.tolist(),
                 "t_s": np.round(tr.t_s[idx], 4).tolist(),
@@ -455,6 +671,16 @@ def create_app(
                 "peak_current_ma": (
                     np.round(np.abs(tr.current_ma[idx]).max(axis=1), 1).tolist()
                     if (tr.current_ma is not None and n)
+                    else []
+                ),
+                "palm_delta": (
+                    np.round(tr.palm_pad_delta["Palm"][idx], 1).tolist()
+                    if (tr.palm_pad_delta is not None and "Palm" in tr.palm_pad_delta and n)
+                    else []
+                ),
+                "anti_windup_count": (
+                    tr.anti_windup_count[idx].astype(int).tolist()
+                    if (tr.anti_windup_count is not None and n)
                     else []
                 ),
                 "loop_lag_ms": np.round(tr.loop_lag_ms[idx], 2).tolist(),
@@ -522,6 +748,13 @@ def create_app(
             "sim_object": sim_obj_frame,
             "loop_lag_ms": round(float(tr.loop_lag_ms[k]), 2),
             "command_rad_s": round(float(tr.command_rad_s[k]), 3) if tr.command_rad_s is not None else None,
+            "palm_pads_delta": (
+                {name: round(float(arr[k]), 1) for name, arr in tr.palm_pad_delta.items()}
+                if tr.palm_pad_delta is not None
+                else None
+            ),
+            "anti_windup_clamped": tr.anti_windup_joints[k] if tr.anti_windup_joints is not None else [],
+            "motor_fault": bool(tr.motor_error_mask[k]) if tr.motor_error_mask is not None else False,
             "fk": hand_model.fk_skeleton_and_taxels(q_k, tr.joint_order),
             "fk_target": hand_model.fk_skeleton_and_taxels(u_k, tr.joint_order),
             "fk_sim": hand_model.fk_skeleton_and_taxels(sim_q_k, tr.joint_order) if sim_q_k is not None else None,
@@ -710,6 +943,8 @@ def create_app(
     def api_calib_status():
         return {
             "real_calibrated_fingers": {f: r.passed for f, r in calib_results.items()},
+            "real_results": {f: r.to_dict() for f, r in calib_results.items()},
+            "complete_5_fingers": len(calib_results) == len(FINGERS) and all(r.passed for r in calib_results.values()),
             "demo_fingers": {f: r.passed for f, r in demo_calib_results.items()},
             "live_sessions": {
                 f: {
@@ -719,7 +954,11 @@ def create_app(
                 }
                 for f, s in live_calib_sessions.items()
             },
+            "has_solved_thresholds": bool(last_solved_thresholds.get("threshold_on")),
             "baseline_active": live_mgr.baseline_mean_115 is not None,
+            "live_mode": live_mgr.mode,
+            "live_port": live_mgr.port,
+            "state_file": str(calib_state_path),
         }
 
     @app.post("/api/calibration/bijection/solve")
@@ -739,6 +978,7 @@ def create_app(
         calib_results[req.finger] = res
         if res.passed:
             live_mgr.apply_sensor_map(req.finger, res.sdk_channel_ids_1based)
+        _save_calib_state()
         return {
             "source": "real_measurement",
             "result": res.to_dict(),
@@ -761,6 +1001,7 @@ def create_app(
         sess = live_calib_sessions.setdefault(req.finger, {"rows": {}, "baseline_std": snap["baseline_std"]})
         sess["rows"][int(req.official_sensor_id)] = snap["peak_vector"]
         sess["baseline_std"] = snap["baseline_std"]
+        _save_calib_state()
         return {
             "finger": req.finger,
             "official_sensor_id": int(req.official_sensor_id),
@@ -777,6 +1018,7 @@ def create_app(
         if req.finger not in FINGERS:
             raise HTTPException(status_code=400, detail=f"Invalid finger: {req.finger}")
         live_calib_sessions.pop(req.finger, None)
+        _save_calib_state()
         return {"finger": req.finger, "captured_count": 0}
 
     @app.post("/api/calibration/live/solve")
@@ -797,6 +1039,7 @@ def create_app(
         calib_results[req.finger] = res
         if res.passed:
             live_mgr.apply_sensor_map(req.finger, res.sdk_channel_ids_1based)
+        _save_calib_state()
         return {
             "source": "real_live_capture",
             "result": res.to_dict(),
@@ -826,8 +1069,16 @@ def create_app(
         }
 
     @app.get("/api/calibration/sensor_map.yaml", response_class=PlainTextResponse)
-    def api_download_sensor_map(allow_demo: bool = Query(False)):
+    def api_download_sensor_map(allow_demo: bool = Query(False), allow_partial: bool = Query(False)):
         if calib_results:
+            complete = len(calib_results) == len(FINGERS) and all(r.passed for r in calib_results.values())
+            if not complete and not allow_partial:
+                missing = [f for f in FINGERS if f not in calib_results]
+                failed = [f for f, r in calib_results.items() if not r.passed]
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"当前仅完成 {len(calib_results)}/5 指真机标定（缺失={missing}，未通过={failed}）。请补齐全部 5 指后再导出 verified: true 配置，或加 ?allow_partial=true 导出部分排查 YAML。",
+                )
             return export_sensor_map_yaml(calib_results)
         if allow_demo and demo_calib_results:
             yaml_txt = export_sensor_map_yaml(demo_calib_results).replace("verified: true", "verified: false")
@@ -865,40 +1116,105 @@ def create_app(
                 status_code=400,
                 detail="该试验记录缺少原始 ADC 触觉或 21 维电机电流，无法执行电流参考阈值标定。",
             )
-        unloaded_mask = tr.t_s <= max(0.25, float(req.unloaded_seconds))
-        if int(unloaded_mask.sum()) < 5:
-            unloaded_mask = np.zeros(tr.num_frames, dtype=bool)
-            unloaded_mask[: min(10, tr.num_frames // 5)] = True
-        unloaded_adc = tr.touch_raw[unloaded_mask]
-        peak_cur_ma = np.abs(tr.current_ma).max(axis=1)
+        # Priority 1: real unloaded 40-frame window from initialization[stage="touch_baseline"]
+        if tr.unloaded_touch_baseline is not None and len(tr.unloaded_touch_baseline) >= 5:
+            unloaded_adc = tr.unloaded_touch_baseline
+            unloaded_source = f"initialization.touch_baseline ({len(unloaded_adc)} 帧真机空载窗口)"
+        else:
+            unloaded_mask = tr.t_s <= max(0.25, float(req.unloaded_seconds))
+            if int(unloaded_mask.sum()) < 5:
+                unloaded_mask = np.zeros(tr.num_frames, dtype=bool)
+                unloaded_mask[: min(10, tr.num_frames // 5)] = True
+            unloaded_adc = tr.touch_raw[unloaded_mask]
+            unloaded_source = f"回退前 {req.unloaded_seconds:.1f}s ({int(unloaded_mask.sum())} 帧，注意：闭环日志 t=0 已带预抓负载)"
         try:
-            solved = solve_current_referenced_thresholds(
+            solved = solve_per_finger_current_thresholds(
                 unloaded_adc,
                 tr.touch_raw,
-                peak_cur_ma,
+                tr.current_ma,
+                tr.joint_order,
                 contact_current_delta_ma=req.contact_current_delta_ma,
             )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
-        splits = [0, 31, 52, 73, 94, 115]
-        per_finger_summary = {}
-        th_on = np.asarray(solved["threshold_on"], dtype=np.float64)
-        th_off = np.asarray(solved["threshold_off"], dtype=np.float64)
-        b_std = np.asarray(solved["baseline_std"], dtype=np.float64)
-        for idx, finger in enumerate(FINGERS):
-            s0, s1 = splits[idx], splits[idx + 1]
-            per_finger_summary[finger] = {
-                "median_on": round(float(np.median(th_on[s0:s1])), 1),
-                "median_off": round(float(np.median(th_off[s0:s1])), 1),
-                "median_noise_std": round(float(np.median(b_std[s0:s1])), 2),
-            }
+        result = {
+            "trial_id": tr.trial_id,
+            "trial_title": tr.title,
+            "unloaded_source": unloaded_source,
+            "used_init_baseline": tr.unloaded_touch_baseline is not None,
+            **solved,
+        }
+        last_solved_thresholds.clear()
+        last_solved_thresholds.update(result)
+        _save_calib_state()
+        return result
+
+    @app.get("/api/calibration/thresholds.yaml", response_class=PlainTextResponse)
+    def api_download_thresholds_yaml():
+        if not last_solved_thresholds.get("threshold_on"):
+            raise HTTPException(status_code=400, detail="请先运行“按电流标定五指滞回阈值”后再导出 YAML。")
+        return export_tactile_thresholds_yaml(
+            last_solved_thresholds["threshold_on"],
+            last_solved_thresholds["threshold_off"],
+            source_note=f"revo3_studio_from_{last_solved_thresholds.get('trial_title', 'trial')}",
+        )
+
+    @app.post("/api/calibration/thresholds/apply_live")
+    def api_apply_thresholds_live(req: ApplySolvedThresholdsRequest):
+        if not last_solved_thresholds.get("threshold_on"):
+            raise HTTPException(status_code=400, detail="请先完成一次滞回阈值标定。")
+        if req.use_per_taxel:
+            return live_mgr.set_thresholds(
+                on=last_solved_thresholds["threshold_on"],
+                off=last_solved_thresholds["threshold_off"],
+            )
+        on_med = float(np.median(last_solved_thresholds["threshold_on"]))
+        off_med = float(np.median(last_solved_thresholds["threshold_off"]))
+        return live_mgr.set_thresholds(on=on_med, off=off_med)
+
+    @app.post("/api/calibration/parity/real")
+    def api_parity_real(req: RealParityRequest):
+        """Run formal 4-metric lossless tactile parity audit on a trial with paired PhysX sim_touch_bits."""
+        if req.trial_id not in trial_cache:
+            _refresh_trials()
+        tr = trial_cache.get(req.trial_id)
+        if tr is None:
+            raise HTTPException(status_code=404, detail="Trial not found")
+        if tr.touch_bits is None or tr.sim_touch_bits is None:
+            raise HTTPException(
+                status_code=400,
+                detail="该日志尚未配对 PhysX 仿真二值触觉，请先在“仿真对齐回放”页运行后台 PhysX 复现。",
+            )
+        parity = evaluate_binary_tactile_parity(tr.touch_bits, tr.sim_touch_bits, hand_model)
         return {
             "trial_id": tr.trial_id,
             "trial_title": tr.title,
-            "per_finger": per_finger_summary,
-            **solved,
+            "sim_paired_source": tr.sim_paired_source,
+            **parity,
         }
+
+    @app.post("/api/calibration/joints/audit")
+    def api_joint_calibration_audit(req: JointAuditRequest):
+        """Offline unloaded-sweep joint affine offset/scale fit & velocity-source RMSE audit."""
+        if req.jsonl_content:
+            lines = req.jsonl_content.splitlines()
+            src_name = "uploaded_sweep.jsonl"
+        elif req.trial_id:
+            if req.trial_id not in trial_cache:
+                _refresh_trials()
+            tr = trial_cache.get(req.trial_id)
+            if tr is None:
+                raise HTTPException(status_code=404, detail="Trial not found")
+            lines = tr.path.read_text(encoding="utf-8", errors="replace").splitlines()
+            src_name = tr.title
+        else:
+            raise HTTPException(status_code=400, detail="请提供 trial_id（空载 SysID 日志）或上传 sweep JSONL 内容。")
+        try:
+            res = audit_joint_sweep_jsonl(lines, fit_scale=req.fit_scale, window_ms=req.window_ms)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"source": src_name, **res}
 
     @app.post("/api/calibration/parity/demo")
     def api_parity_demo(req: ParityCheckRequest):

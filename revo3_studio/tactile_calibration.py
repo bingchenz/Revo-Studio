@@ -487,6 +487,163 @@ def evaluate_binary_tactile_parity(
     }
 
 
+FINGER_JOINT_NAMES: dict[str, tuple[str, ...]] = {
+    "thumb": (
+        "right_thumb_CMP_joint",
+        "right_thumb_CMR_joint",
+        "right_thumb_MCP_joint",
+        "right_thumb_PIP_joint",
+        "right_thumb_DIP_joint",
+    ),
+    "index": ("right_index_MPR_joint", "right_index_MCP_joint", "right_index_PIP_joint", "right_index_DIP_joint"),
+    "middle": ("right_middle_MPR_joint", "right_middle_MCP_joint", "right_middle_PIP_joint", "right_middle_DIP_joint"),
+    "ring": ("right_ring_MPR_joint", "right_ring_MCP_joint", "right_ring_PIP_joint", "right_ring_DIP_joint"),
+    "little": ("right_little_MPR_joint", "right_little_MCP_joint", "right_little_PIP_joint", "right_little_DIP_joint"),
+}
+
+
+def solve_per_finger_current_thresholds(
+    unloaded_adc_115: np.ndarray,
+    loaded_adc_115: np.ndarray,
+    current_ma_21: np.ndarray,
+    joint_order: Sequence[str],
+    *,
+    contact_current_delta_ma: float = 45.0,
+    noise_sigma_floor_off: float = 4.0,
+    hysteresis_ratio: float = 0.65,
+    onset_quantile: float = 0.25,
+) -> dict[str, Any]:
+    """Compute per-taxel hysteresis thresholds (115 ch) using each finger's OWN motor currents.
+
+    Avoids cross-finger contamination where one stalled finger (e.g. thumb MCP) falsely
+    labels an unloaded finger (e.g. middle/little) as being in contact.
+    """
+    u = np.asarray(unloaded_adc_115, dtype=np.float64)
+    x = np.asarray(loaded_adc_115, dtype=np.float64)
+    cur_all = np.asarray(current_ma_21, dtype=np.float64)
+    if u.ndim != 2 or u.shape[1] != 115 or x.ndim != 2 or x.shape[1] != 115:
+        raise ValueError(f"Expected 115-channel tactile arrays, got unloaded={u.shape}, loaded={x.shape}")
+    if cur_all.ndim != 2 or cur_all.shape[0] != x.shape[0]:
+        raise ValueError(f"Expected motor current shape ({x.shape[0]}, 21), got {cur_all.shape}")
+
+    j_map = {name: i for i, name in enumerate(joint_order)}
+    splits = [0, 31, 52, 73, 94, 115]
+
+    th_on_all = np.zeros(115, dtype=np.float64)
+    th_off_all = np.zeros(115, dtype=np.float64)
+    b_mean_all = np.zeros(115, dtype=np.float64)
+    b_std_all = np.zeros(115, dtype=np.float64)
+    per_finger: dict[str, Any] = {}
+    total_active = 0
+    total_contact_frames = 0
+
+    for f_idx, finger in enumerate(FINGERS):
+        s0, s1 = splits[f_idx], splits[f_idx + 1]
+        u_f = u[:, s0:s1]
+        x_f = x[:, s0:s1]
+        f_joints = [j_map[n] for n in FINGER_JOINT_NAMES[finger] if n in j_map]
+        if f_joints:
+            f_cur = np.abs(cur_all[:, f_joints]).max(axis=1)
+        else:
+            f_cur = np.abs(cur_all).max(axis=1)
+
+        mu_f = u_f.mean(axis=0)
+        sig_f = np.maximum(u_f.std(axis=0), 1.0)
+        b_mean_all[s0:s1] = mu_f
+        b_std_all[s0:s1] = sig_f
+
+        # Compare against unloaded/minimum current baseline (p10 is robust even when t=0 is already preloaded!)
+        cur_low = float(np.percentile(f_cur, 10))
+        in_contact = (f_cur - cur_low) >= contact_current_delta_ma
+        # For closed-loop logs where the finger is loaded throughout the entire run (e.g. thumb constantly >350 mA),
+        # treat frames above 150 mA as loaded contact frames so onset thresholds remain anchored cleanly.
+        if int(in_contact.sum()) < 5 and float(np.median(f_cur)) >= max(contact_current_delta_ma * 2.0, 120.0):
+            in_contact = f_cur >= max(contact_current_delta_ma, 80.0)
+
+        delta_f = x_f - mu_f[None, :]
+        n_f = s1 - s0
+        f_on = np.zeros(n_f, dtype=np.float64)
+        f_off = np.zeros(n_f, dtype=np.float64)
+        f_active = 0
+        contact_detected = bool(np.any(in_contact))
+
+        for j in range(n_f):
+            floor_off = noise_sigma_floor_off * sig_f[j]
+            floor_on = floor_off / max(hysteresis_ratio, 0.2)
+            if contact_detected:
+                pos_vals = delta_f[in_contact, j]
+                if pos_vals.max() >= floor_on * 1.5:
+                    f_active += 1
+                    above = pos_vals[pos_vals >= floor_off]
+                    cand_on = float(np.quantile(above, onset_quantile)) if len(above) else floor_on
+                    on_j = max(cand_on, floor_on)
+                else:
+                    on_j = max(floor_on * 1.5, 60.0)
+            else:
+                on_j = max(floor_on * 1.5, 60.0)
+            off_j = max(on_j * hysteresis_ratio, floor_off)
+            if on_j <= off_j + 5.0:
+                on_j = off_j + 10.0
+            f_on[j] = on_j
+            f_off[j] = off_j
+
+        th_on_all[s0:s1] = f_on
+        th_off_all[s0:s1] = f_off
+        total_active += f_active
+        c_frames = int(in_contact.sum())
+        total_contact_frames = max(total_contact_frames, c_frames)
+        per_finger[finger] = {
+            "median_on": round(float(np.median(f_on)), 1),
+            "median_off": round(float(np.median(f_off)), 1),
+            "median_noise_std": round(float(np.median(sig_f)), 2),
+            "contact_frames": c_frames,
+            "active_taxels": f_active,
+            "total_taxels": n_f,
+            "contact_detected": contact_detected,
+        }
+
+    return {
+        "n_taxels": 115,
+        "contact_frames": total_contact_frames,
+        "total_frames": int(x.shape[0]),
+        "active_taxels_observed": total_active,
+        "baseline_mean": np.round(b_mean_all, 2).tolist(),
+        "baseline_std": np.round(b_std_all, 2).tolist(),
+        "threshold_on": np.round(th_on_all, 1).tolist(),
+        "threshold_off": np.round(th_off_all, 1).tolist(),
+        "per_finger": per_finger,
+    }
+
+
+def export_tactile_thresholds_yaml(
+    threshold_on_115: Sequence[float],
+    threshold_off_115: Sequence[float],
+    *,
+    source_note: str = "revo3_studio_current_referenced_calibration_v1",
+) -> str:
+    """Export per-taxel hysteresis thresholds matching deploy/revo3/config/tactile_thresholds_template.yaml."""
+    on_arr = [int(round(float(v))) for v in threshold_on_115]
+    off_arr = [int(round(float(v))) for v in threshold_off_115]
+    if len(on_arr) != 115 or len(off_arr) != 115:
+        raise ValueError(f"Expected 115 thresholds, got on={len(on_arr)}, off={len(off_arr)}")
+    splits = [0, 31, 52, 73, 94, 115]
+    fingers_doc: dict[str, Any] = {}
+    for idx, finger in enumerate(FINGERS):
+        s0, s1 = splits[idx], splits[idx + 1]
+        fingers_doc[finger] = {
+            "module_id": FINGER_TIP_MODULE_ID[finger],
+            "threshold_on_by_official_sensor_id": on_arr[s0:s1],
+            "threshold_off_by_official_sensor_id": off_arr[s0:s1],
+        }
+    doc = {
+        "layout_version": "revo3_right_official_mt_registered_v1",
+        "touch_data_type": 1,
+        "source": source_note,
+        "fingers": fingers_doc,
+    }
+    return yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+
+
 def export_sensor_map_yaml(results_by_finger: Mapping[str, BijectionVerificationResult]) -> str:
     """Format verified bijection calibration into standard Revo3 sensor-map YAML."""
     all_passed = len(results_by_finger) == len(FINGERS) and all(r.passed for r in results_by_finger.values())
@@ -508,4 +665,13 @@ def export_sensor_map_yaml(results_by_finger: Mapping[str, BijectionVerification
             if f in results_by_finger
         },
     }
-    return yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+    txt = yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+    if not all_passed:
+        missing = [f for f in FINGERS if f not in results_by_finger]
+        failed = [f for f, r in results_by_finger.items() if not r.passed]
+        banner = (
+            f"# WARNING: INCOMPLETE OR UNVERIFIED SENSOR MAP (missing={missing}, failed={failed})\n"
+            "# Complete all 5 fingers before deploying verified=true to real hardware.\n"
+        )
+        return banner + txt
+    return txt
