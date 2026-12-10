@@ -94,6 +94,13 @@
   let SCOPE_HOVER_X = null;
   let SCOPE_DRAG = { active: false, startT: 0, curT: 0 };
 
+  let REPLAY_DECK_MODE = "split"; // "split" | "bars" | "scopes"
+  let BAR_FINGER_FILTER = "all";  // "all" | "thumb" | "index" | "middle" | "ring" | "little"
+  let BAR_SCALE_MODE = "600";     // "600" | "1200" | "auto"
+  let HOVERED_TAXEL = null;       // { finger, officialId } shared between 2D tactile map & 115-bar chart
+  let REPLAY_BAR_HITBOXES = [];
+  let REPLAY_FINGER_LBL_BOXES = [];
+
   let LAST_REC_TRIAL_ID = null;
   let LAST_SLICE_SUMMARY_PATH = "";
   let CALIB_CAD_HITBOXES = [];
@@ -122,11 +129,116 @@
     } catch (_) {}
   }
 
+  function _escapeHtml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function _inlineMd(text) {
+    let s = _escapeHtml(text);
+    s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    return s;
+  }
+
+  function renderMarkdownSafe(md) {
+    const lines = String(md || "").replace(/\r\n/g, "\n").split("\n");
+    const out = [];
+    let inCode = false;
+    let codeBuf = [];
+    let inUl = false;
+    let inOl = false;
+    let tableRows = [];
+
+    const flushLists = () => {
+      if (inUl) { out.push("</ul>"); inUl = false; }
+      if (inOl) { out.push("</ol>"); inOl = false; }
+    };
+    const flushTable = () => {
+      if (!tableRows.length) return;
+      const parseCells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const hdr = parseCells(tableRows[0]);
+      const bodyStart = (tableRows.length > 1 && /^[\s|:-]+$/.test(tableRows[1])) ? 2 : 1;
+      let html = "<table><thead><tr>" + hdr.map((c) => `<th>${_inlineMd(c)}</th>`).join("") + "</tr></thead><tbody>";
+      for (let i = bodyStart; i < tableRows.length; i++) {
+        const cells = parseCells(tableRows[i]);
+        html += "<tr>" + cells.map((c) => `<td>${_inlineMd(c)}</td>`).join("") + "</tr>";
+      }
+      html += "</tbody></table>";
+      out.push(html);
+      tableRows = [];
+    };
+
+    for (const raw of lines) {
+      if (raw.trim().startsWith("```")) {
+        flushLists(); flushTable();
+        if (inCode) {
+          out.push(`<pre><code>${_escapeHtml(codeBuf.join("\n"))}</code></pre>`);
+          codeBuf = []; inCode = false;
+        } else {
+          inCode = true;
+        }
+        continue;
+      }
+      if (inCode) { codeBuf.push(raw); continue; }
+      const t = raw.trim();
+      if (t.startsWith("|") && t.endsWith("|")) {
+        flushLists();
+        tableRows.push(t);
+        continue;
+      }
+      flushTable();
+      if (!t) { flushLists(); continue; }
+      if (/^---+$/.test(t)) { flushLists(); out.push("<hr/>"); continue; }
+      const hm = t.match(/^(#{1,4})\s+(.+)$/);
+      if (hm) {
+        flushLists();
+        const lvl = hm[1].length;
+        out.push(`<h${lvl}>${_inlineMd(hm[2])}</h${lvl}>`);
+        continue;
+      }
+      if (t.startsWith(">")) {
+        flushLists();
+        const body = t.replace(/^>\s?/, "").replace(/^\[!(TIP|NOTE|IMPORTANT|WARNING)\]\s*/i, "");
+        if (body) out.push(`<blockquote>${_inlineMd(body)}</blockquote>`);
+        continue;
+      }
+      const ulm = t.match(/^[-*]\s+(.+)$/);
+      if (ulm) {
+        if (inOl) { out.push("</ol>"); inOl = false; }
+        if (!inUl) { out.push("<ul>"); inUl = true; }
+        out.push(`<li>${_inlineMd(ulm[1])}</li>`);
+        continue;
+      }
+      const olm = t.match(/^\d+\.\s+(.+)$/);
+      if (olm) {
+        if (inUl) { out.push("</ul>"); inUl = false; }
+        if (!inOl) { out.push("<ol>"); inOl = true; }
+        out.push(`<li>${_inlineMd(olm[1])}</li>`);
+        continue;
+      }
+      flushLists();
+      out.push(`<p>${_inlineMd(t)}</p>`);
+    }
+    flushLists(); flushTable();
+    if (inCode) out.push(`<pre><code>${_escapeHtml(codeBuf.join("\n"))}</code></pre>`);
+    return out.join("\n");
+  }
+
   function openModalText(title, bodyText) {
     const panel = $("studio-modal-panel");
     if (panel) panel.classList.remove("wide-modal");
     $("modal-title").textContent = title;
+    $("modal-body").className = "modal-body mono";
     $("modal-body").textContent = bodyText;
+    $("studio-modal").classList.add("open");
+  }
+
+  function openModalMarkdown(title, mdText) {
+    const panel = $("studio-modal-panel");
+    if (panel) panel.classList.add("wide-modal");
+    $("modal-title").textContent = title;
+    $("modal-body").className = "modal-body md-view";
+    $("modal-body").innerHTML = renderMarkdownSafe(mdText);
     $("studio-modal").classList.add("open");
   }
 
@@ -134,6 +246,7 @@
     const panel = $("studio-modal-panel");
     if (panel) panel.classList.add("wide-modal");
     $("modal-title").textContent = title;
+    $("modal-body").className = "modal-body mono";
     $("modal-body").innerHTML =
       `<img class="modal-img" src="${imgUrl}" alt="${title}" />` +
       (caption ? `<div class="hint-line" style="margin-top:8px;">${caption}</div>` : "");
@@ -543,7 +656,13 @@
         ctx.fillStyle = fill;
         ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke();
-        boxes.push({ px, py, r: rad + 3, finger, officialId: fMeta.official_ids[i], rawVal, bitVal, sBit });
+        const offId = fMeta.official_ids[i];
+        if (canvas.id === "replay-tactile-canvas" && HOVERED_TAXEL && HOVERED_TAXEL.finger === finger && HOVERED_TAXEL.officialId === offId) {
+          ctx.strokeStyle = "#facc15";
+          ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.arc(px, py, rad + 3.2, 0, Math.PI * 2); ctx.stroke();
+        }
+        boxes.push({ px, py, r: rad + 3, finger, officialId: offId, rawVal, bitVal, sBit });
       });
     });
 
@@ -576,8 +695,327 @@
       const hit = boxes.find((b) => Math.hypot(mx - b.px, my - b.py) <= b.r);
       if (hit) {
         labelEl.textContent = `${FINGER_CN[hit.finger]} #${hit.officialId} · 实${hit.bitVal ? 1 : 0}/仿${hit.sBit ? 1 : 0} (ADC ${hit.rawVal.toFixed(0)})`;
+        if (canvas.id === "replay-tactile-canvas") {
+          const changed = !HOVERED_TAXEL || HOVERED_TAXEL.finger !== hit.finger || HOVERED_TAXEL.officialId !== hit.officialId;
+          if (changed) {
+            HOVERED_TAXEL = { finger: hit.finger, officialId: hit.officialId };
+            redrawReplayTactile();
+            renderReplaySensorBars();
+          }
+        }
+      } else if (canvas.id === "replay-tactile-canvas" && HOVERED_TAXEL) {
+        HOVERED_TAXEL = null;
+        redrawReplayTactile();
+        renderReplaySensorBars();
       }
     });
+    if (canvas.id === "replay-tactile-canvas") {
+      canvas.addEventListener("mouseleave", () => {
+        if (HOVERED_TAXEL) {
+          HOVERED_TAXEL = null;
+          redrawReplayTactile();
+          renderReplaySensorBars();
+        }
+      });
+    }
+  }
+
+  function redrawReplayTactile() {
+    if (!ACTIVE_FRAME_DATA) return;
+    renderTactilePanel(
+      $("replay-tactile-canvas"),
+      ACTIVE_FRAME_DATA.touch_raw_115,
+      ACTIVE_FRAME_DATA.touch_bits_115,
+      $("replay-tactile-mode").value,
+      ACTIVE_FRAME_DATA.sim_touch_bits_115
+    );
+  }
+
+  // ---------- 回放区：按手指分组的 115 序号动态触觉条状图（与 3D 运动 + 2D 点阵实时对照） ----------
+  function renderReplaySensorBars() {
+    const canvas = $("replay-bars-canvas");
+    if (!canvas || !META || REPLAY_DECK_MODE === "scopes") return;
+    const { ctx, w, h } = fitCanvas(canvas);
+    ctx.fillStyle = "#0c0f14";
+    ctx.fillRect(0, 0, w, h);
+
+    REPLAY_BAR_HITBOXES = [];
+    REPLAY_FINGER_LBL_BOXES = [];
+
+    if (!ACTIVE_FRAME_DATA) {
+      ctx.fillStyle = "#687487";
+      ctx.font = "12px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("选择含触觉数据的试验日志后展示全 115 序号动态条状图", w * 0.5, h * 0.5);
+      ctx.textAlign = "left";
+      return;
+    }
+
+    const raw115 = ACTIVE_FRAME_DATA.touch_raw_115;
+    const bits115 = ACTIVE_FRAME_DATA.touch_bits_115;
+    const simBits115 = ACTIVE_FRAME_DATA.sim_touch_bits_115;
+    const hasRaw = Array.isArray(raw115) && raw115.length === 115;
+    const hasBits = Array.isArray(bits115) && bits115.length === 115;
+
+    if (!hasRaw && !hasBits) {
+      ctx.fillStyle = "#687487";
+      ctx.font = "12px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("当前日志不含指尖触觉通道（如空载扫频日志）", w * 0.5, h * 0.5);
+      ctx.textAlign = "left";
+      return;
+    }
+
+    const fingersToShow = BAR_FINGER_FILTER === "all" ? FINGERS : [BAR_FINGER_FILTER];
+    const nRows = fingersToShow.length;
+    const padL = 56, padR = 10, padT = 18, padB = 8;
+    const plotW = Math.max(40, w - padL - padR);
+    const rowGap = nRows > 1 ? 5 : 4;
+    const rowH = Math.max(24, (h - padT - padB - rowGap * (nRows - 1)) / nRows);
+
+    // Determine Y scale
+    let yMax = 1.0;
+    if (hasRaw) {
+      if (BAR_SCALE_MODE === "auto") {
+        let peak = 200;
+        fingersToShow.forEach((f) => {
+          const fi = FINGERS.indexOf(f);
+          for (let k = FINGER_SPLITS[fi]; k < FINGER_SPLITS[fi + 1]; k++) {
+            if (raw115[k] > peak) peak = raw115[k];
+          }
+        });
+        yMax = Math.ceil(peak / 100) * 100;
+      } else {
+        yMax = Number(BAR_SCALE_MODE) || 600;
+      }
+    }
+    const thOn = Number($("th-on") ? $("th-on").value : 120) || 120;
+
+    // Compact top legend bar
+    ctx.font = "9.5px sans-serif";
+    ctx.fillStyle = "#9aa5b6";
+    ctx.fillText(hasRaw ? `原始ADC (0–${yMax}) · 点击左侧指名放大/还原` : "仅二值触觉 (0/1)", 8, 12);
+    const legItems = [
+      ["#10b981", "■ 实机触发(1)"],
+      ["rgba(56,189,248,0.55)", "■ 未达阈值ADC"],
+      ["#f97316", "▬ 仿真触发"],
+      ["rgba(245,158,11,0.75)", "--- 阈值120"],
+    ];
+    let lx = w - 8;
+    ctx.textAlign = "right";
+    for (let li = legItems.length - 1; li >= 0; li--) {
+      const [col, txt] = legItems[li];
+      const tw = ctx.measureText(txt).width;
+      if (lx - tw < 225) break;
+      ctx.fillStyle = col;
+      ctx.fillText(txt, lx, 12);
+      lx -= tw + 10;
+    }
+    ctx.textAlign = "left";
+
+    // Uniform slot count when showing all 5 fingers (31 slots aligns #1..#21 vertically; leaves slots 23..31 of rows 2-5 for palm pads!)
+    const showPalmInset = BAR_FINGER_FILTER === "all" && w >= 520 && ACTIVE_FRAME_DATA.palm_pads_delta && Object.keys(ACTIVE_FRAME_DATA.palm_pads_delta).length > 0;
+    const slotCountAll = 31;
+
+    fingersToShow.forEach((finger, rIdx) => {
+      const fIdx = FINGERS.indexOf(finger);
+      const fMeta = META.hardware.fingers[finger];
+      const ids = fMeta.official_ids; // 1..31 or 1..21
+      const offset = FINGER_SPLITS[fIdx];
+      const count = ids.length;
+      const yTop = padT + rIdx * (rowH + rowGap);
+      const labelH = nRows === 1 ? 18 : 13;
+      const barAreaTop = yTop + 3;
+      const barAreaH = Math.max(10, rowH - labelH - 3);
+      const barBaseY = barAreaTop + barAreaH;
+
+      const slots = BAR_FINGER_FILTER === "all" ? slotCountAll : count;
+      const pitch = plotW / slots;
+      const barW = Math.max(2.5, Math.min(26, pitch - (pitch > 12 ? 3.0 : 1.5)));
+      const rowRightX = padL + count * pitch;
+
+      // Subtle row backdrop
+      ctx.fillStyle = "rgba(255,255,255,0.02)";
+      ctx.fillRect(padL, yTop, rowRightX - padL, rowH);
+      ctx.strokeStyle = "rgba(255,255,255,0.055)";
+      ctx.strokeRect(padL, yTop, rowRightX - padL, rowH);
+
+      // Left finger label + live active count + max ADC (clickable to zoom into that finger!)
+      let litCnt = 0, maxAdc = 0;
+      for (let i = 0; i < count; i++) {
+        if (hasBits && bits115[offset + i] > 0.5) litCnt++;
+        if (hasRaw && raw115[offset + i] > maxAdc) maxAdc = raw115[offset + i];
+      }
+      REPLAY_FINGER_LBL_BOXES.push({ x: 2, y: yTop, w: padL - 4, h: rowH, finger });
+      ctx.fillStyle = FINGER_COLORS[finger];
+      ctx.font = nRows === 1 ? "600 12px Inter, sans-serif" : "600 10.5px Inter, sans-serif";
+      ctx.fillText(FINGER_CN[finger], 6, yTop + Math.min(16, rowH * 0.42));
+      ctx.fillStyle = "#9aa5b6";
+      ctx.font = "9.5px monospace";
+      ctx.fillText(`${litCnt}/${count}`, 6, yTop + Math.min(28, rowH * 0.72));
+      if (hasRaw && rowH >= 40) {
+        ctx.fillStyle = maxAdc >= thOn ? "#10b981" : "#687487";
+        ctx.fillText(`↑${maxAdc.toFixed(0)}`, 6, yTop + Math.min(40, rowH * 0.94));
+      }
+
+      // Dashed threshold line (on = 120 ADC)
+      if (hasRaw && thOn > 0 && thOn < yMax) {
+        const yTh = barBaseY - (thOn / yMax) * barAreaH;
+        ctx.save();
+        ctx.strokeStyle = "rgba(245, 158, 11, 0.55)";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(padL, yTh); ctx.lineTo(rowRightX, yTh); ctx.stroke();
+        ctx.restore();
+      }
+
+      // Draw each numbered sensor bar
+      const labelStep = pitch >= 13.5 ? 1 : (pitch >= 9.0 ? 2 : 5);
+      for (let i = 0; i < count; i++) {
+        const offId = ids[i];
+        const rawVal = hasRaw ? Math.max(0, raw115[offset + i]) : (hasBits && bits115[offset + i] > 0.5 ? 1.0 : 0.0);
+        const bitVal = hasBits ? bits115[offset + i] > 0.5 : false;
+        const sBit = simBits115 ? simBits115[offset + i] > 0.5 : false;
+        const frac = Math.min(1.0, rawVal / Math.max(yMax, 1e-6));
+        const bh = rawVal > 0 ? Math.max(2, frac * barAreaH) : 0;
+        const bx = padL + i * pitch + (pitch - barW) * 0.5;
+        const by = barBaseY - bh;
+
+        const isHov = HOVERED_TAXEL && HOVERED_TAXEL.finger === finger && HOVERED_TAXEL.officialId === offId;
+        if (isHov) {
+          ctx.fillStyle = "rgba(250, 204, 21, 0.14)";
+          ctx.fillRect(padL + i * pitch, yTop, pitch, rowH);
+        }
+
+        // Empty slot baseline tick
+        ctx.fillStyle = "rgba(255,255,255,0.06)";
+        ctx.fillRect(bx, barBaseY - 1, barW, 1);
+
+        // Actual bar fill
+        if (bh > 0) {
+          ctx.fillStyle = bitVal ? "#10b981" : "rgba(56, 189, 248, 0.52)";
+          ctx.fillRect(bx, by, barW, bh);
+          if (bitVal) {
+            ctx.fillStyle = "#6ee7b7";
+            ctx.fillRect(bx, by, barW, Math.min(2, bh));
+          }
+        }
+
+        // Sim binary trigger cap marker (orange-red horizontal bar at top of slot)
+        if (sBit) {
+          ctx.fillStyle = "#f97316";
+          ctx.fillRect(bx, barAreaTop, barW, 2.5);
+        }
+
+        // Highlight border if cross-hovered
+        if (isHov) {
+          ctx.strokeStyle = "#facc15";
+          ctx.lineWidth = 1.4;
+          ctx.strokeRect(bx - 0.5, barAreaTop, barW + 1, barAreaH);
+        }
+
+        // Exact ADC numeric text above bar when wide enough (single-finger zoom or full-width bar mode)
+        if (hasRaw && rawVal >= 35 && pitch >= 20 && barAreaH >= 32) {
+          ctx.fillStyle = bitVal ? "#a7f3d0" : "#94a3b8";
+          ctx.font = "8.5px monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(rawVal.toFixed(0), bx + barW * 0.5, Math.max(barAreaTop + 8, by - 2));
+        }
+
+        // X-axis official sensor index label (1..31 / 1..21)
+        const showId = isHov || (i % labelStep === 0) || (i === count - 1 && pitch >= 11);
+        if (showId) {
+          ctx.fillStyle = isHov ? "#facc15" : (bitVal ? "#e2e8f0" : "#64748b");
+          ctx.font = nRows === 1 ? "600 10px monospace" : (pitch >= 14 ? "9px monospace" : "8px monospace");
+          ctx.textAlign = "center";
+          ctx.fillText(String(offId), bx + barW * 0.5, yTop + rowH - 2);
+        }
+
+        REPLAY_BAR_HITBOXES.push({
+          x: padL + i * pitch,
+          y: yTop,
+          w: pitch,
+          h: rowH,
+          finger,
+          officialId: offId,
+          rawVal,
+          bitVal,
+          sBit,
+          hasRaw,
+        });
+      }
+      ctx.textAlign = "left";
+    });
+
+    // Optional right-side inset in empty space of rows 2-5: Palm & 5 Finger Pads ΔADC dynamic bar chart!
+    if (showPalmInset) {
+      const pX0 = padL + 22.3 * (plotW / slotCountAll);
+      const pW = padL + plotW - pX0;
+      const pY0 = padT + 1 * (rowH + rowGap);
+      const pH = 4 * rowH + 3 * rowGap;
+      if (pW >= 110 && pH >= 80) {
+        ctx.fillStyle = "rgba(23, 28, 38, 0.72)";
+        ctx.fillRect(pX0, pY0, pW, pH);
+        ctx.strokeStyle = "rgba(255,255,255,0.08)";
+        ctx.strokeRect(pX0, pY0, pW, pH);
+
+        ctx.fillStyle = "#9aa5b6";
+        ctx.font = "600 10px Inter, sans-serif";
+        ctx.fillText("掌心 & 指腹 ΔADC", pX0 + 8, pY0 + 14);
+
+        const padOrder = [
+          ["Palm", "掌心"],
+          ["Tpad", "拇腹"],
+          ["Ipad", "食腹"],
+          ["Mpad", "中腹"],
+          ["Rpad", "无腹"],
+          ["Lpad", "小腹"],
+        ];
+        const pads = ACTIVE_FRAME_DATA.palm_pads_delta;
+        const innerX = pX0 + 8, innerW = pW - 16;
+        const innerY = pY0 + 22, innerH = pH - 42;
+        const pPitch = innerW / padOrder.length;
+        const pBarW = Math.max(8, pPitch - 6);
+        const padMax = Math.max(300, yMax * 0.6);
+
+        padOrder.forEach(([key, cn], idx) => {
+          const val = Math.max(0, Number(pads[key]) || 0);
+          const bh = val > 0 ? Math.max(2, Math.min(1, val / padMax) * innerH) : 0;
+          const bx = innerX + idx * pPitch + (pPitch - pBarW) * 0.5;
+          const by = innerY + innerH - bh;
+          ctx.fillStyle = "rgba(255,255,255,0.05)";
+          ctx.fillRect(bx, innerY, pBarW, innerH);
+          if (bh > 0) {
+            ctx.fillStyle = val >= 180 ? "#ef4444" : (val >= 120 ? "#f59e0b" : "rgba(56,189,248,0.6)");
+            ctx.fillRect(bx, by, pBarW, bh);
+          }
+          ctx.textAlign = "center";
+          ctx.fillStyle = val >= 120 ? "#f8fafc" : "#9aa5b6";
+          ctx.font = "9px monospace";
+          if (val >= 20) ctx.fillText(val.toFixed(0), bx + pBarW * 0.5, Math.max(innerY + 9, by - 2));
+          ctx.fillStyle = "#9aa5b6";
+          ctx.font = "9.5px sans-serif";
+          ctx.fillText(cn, bx + pBarW * 0.5, pY0 + pH - 6);
+        });
+        ctx.textAlign = "left";
+      }
+    }
+  }
+
+  function setReplayDeckMode(mode) {
+    REPLAY_DECK_MODE = mode;
+    const deck = $("replay-bottom-deck");
+    if (deck) deck.className = `bottom-deck mode-${mode}`;
+    document.querySelectorAll("#replay-deck-modes .seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.deck === mode);
+    });
+    if ($("scope-joint-select")) $("scope-joint-select").style.display = mode === "bars" ? "none" : "";
+    if ($("bar-finger-filter")) $("bar-finger-filter").style.display = mode === "scopes" ? "none" : "";
+    if ($("bar-scale-select")) $("bar-scale-select").style.display = mode === "scopes" ? "none" : "";
+    setTimeout(() => {
+      if (mode !== "bars") renderScopes();
+      if (mode !== "scopes") renderReplaySensorBars();
+    }, 10);
   }
 
   // ---------- 工作区 2：实时监控与录数 ----------
@@ -884,6 +1322,7 @@
     }
     renderReplayAllJointsTable();
     renderScopes();
+    renderReplaySensorBars();
   }
 
   async function loadPerFingerParityForActiveTrial() {
@@ -1216,6 +1655,7 @@
     }
 
     renderScopes();
+    renderReplaySensorBars();
   }
 
   function renderAnomalyBar() {
@@ -1440,6 +1880,7 @@
   function updateSliceWindowHud() {
     $("slice-window-hud").textContent = `切片窗：[${Number($("slice-t0").value).toFixed(2)}s, ${Number($("slice-t1").value).toFixed(2)}s]`;
     renderScopes();
+    renderReplaySensorBars();
   }
 
   function stopPlay() {
@@ -1957,7 +2398,7 @@
         btn.classList.add("active");
         $(`ws-${btn.dataset.tab}`).classList.add("active");
         if (btn.dataset.tab === "replay" && ACTIVE_TRIAL) {
-          setTimeout(() => { renderAnomalyBar(); renderScopes(); if (ACTIVE_FRAME_DATA) seekFrame(ACTIVE_FRAME_IDX); }, 20);
+          setTimeout(() => { renderAnomalyBar(); renderScopes(); renderReplaySensorBars(); if (ACTIVE_FRAME_DATA) seekFrame(ACTIVE_FRAME_IDX); }, 20);
         }
         if (btn.dataset.tab === "calib") {
           setTimeout(() => refreshCalibStatus(), 20);
@@ -1991,15 +2432,86 @@
     if ($("btn-toggle-left")) {
       $("btn-toggle-left").addEventListener("click", () => {
         document.querySelectorAll(".workspace").forEach((w) => w.classList.toggle("hide-left"));
-        setTimeout(() => { renderScopes(); renderAnomalyBar(); if (ACTIVE_FRAME_DATA) redrawReplay3D(); }, 30);
+        setTimeout(() => { renderScopes(); renderReplaySensorBars(); renderAnomalyBar(); if (ACTIVE_FRAME_DATA) redrawReplay3D(); }, 30);
       });
     }
     if ($("btn-toggle-right")) {
       $("btn-toggle-right").addEventListener("click", () => {
         document.querySelectorAll(".workspace").forEach((w) => w.classList.toggle("hide-right"));
-        setTimeout(() => { renderScopes(); renderAnomalyBar(); if (ACTIVE_FRAME_DATA) redrawReplay3D(); }, 30);
+        setTimeout(() => { renderScopes(); renderReplaySensorBars(); renderAnomalyBar(); if (ACTIVE_FRAME_DATA) redrawReplay3D(); }, 30);
       });
     }
+
+    // Bottom deck mode switcher & 115-sensor bar chart interactions
+    document.querySelectorAll("#replay-deck-modes .seg-btn").forEach((b) => {
+      b.addEventListener("click", () => setReplayDeckMode(b.dataset.deck));
+    });
+    if ($("bar-finger-filter")) {
+      $("bar-finger-filter").addEventListener("change", (e) => {
+        BAR_FINGER_FILTER = e.target.value;
+        renderReplaySensorBars();
+      });
+    }
+    if ($("bar-scale-select")) {
+      $("bar-scale-select").addEventListener("change", (e) => {
+        BAR_SCALE_MODE = e.target.value;
+        renderReplaySensorBars();
+      });
+    }
+    const barsCanvas = $("replay-bars-canvas");
+    if (barsCanvas) {
+      barsCanvas.addEventListener("mousemove", (e) => {
+        const rect = barsCanvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+        const lblHit = REPLAY_FINGER_LBL_BOXES.find((b) => mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h);
+        barsCanvas.style.cursor = lblHit ? "pointer" : "default";
+        const hit = REPLAY_BAR_HITBOXES.find((b) => mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h);
+        if (hit) {
+          if ($("scope-hover-readout")) {
+            const valTxt = hit.hasRaw ? `ADC ${hit.rawVal.toFixed(1)}` : (hit.bitVal ? "二值 1" : "二值 0");
+            $("scope-hover-readout").textContent = `${FINGER_CN[hit.finger]} #${hit.officialId} · ${valTxt} · 实机=${hit.bitVal ? 1 : 0} · 仿真=${hit.sBit ? 1 : 0}`;
+          }
+          const changed = !HOVERED_TAXEL || HOVERED_TAXEL.finger !== hit.finger || HOVERED_TAXEL.officialId !== hit.officialId;
+          if (changed) {
+            HOVERED_TAXEL = { finger: hit.finger, officialId: hit.officialId };
+            redrawReplayTactile();
+            renderReplaySensorBars();
+          }
+        } else if (HOVERED_TAXEL) {
+          HOVERED_TAXEL = null;
+          redrawReplayTactile();
+          renderReplaySensorBars();
+        }
+      });
+      barsCanvas.addEventListener("mouseleave", () => {
+        if (HOVERED_TAXEL) {
+          HOVERED_TAXEL = null;
+          redrawReplayTactile();
+          renderReplaySensorBars();
+        }
+        if ($("scope-hover-readout")) {
+          $("scope-hover-readout").textContent = "悬停波形或条柱看精确读数 · 悬停条柱联动高亮上方点阵";
+        }
+      });
+      barsCanvas.addEventListener("click", (e) => {
+        const rect = barsCanvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+        const lblHit = REPLAY_FINGER_LBL_BOXES.find((b) => mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h);
+        if (lblHit) {
+          BAR_FINGER_FILTER = BAR_FINGER_FILTER === lblHit.finger ? "all" : lblHit.finger;
+          if ($("bar-finger-filter")) $("bar-finger-filter").value = BAR_FINGER_FILTER;
+          renderReplaySensorBars();
+        }
+      });
+    }
+    window.addEventListener("resize", () => {
+      if ($("ws-replay").classList.contains("active")) {
+        renderAnomalyBar();
+        renderScopes();
+        renderReplaySensorBars();
+        if (ACTIVE_FRAME_DATA) { redrawReplay3D(); redrawReplayTactile(); }
+      }
+    });
 
     // Modal & Guide & Hole-ID Map Preview
     if ($("btn-close-modal")) $("btn-close-modal").addEventListener("click", closeModal);
@@ -2008,12 +2520,12 @@
     }
     if ($("btn-open-guide")) {
       $("btn-open-guide").addEventListener("click", async () => {
-        openModalText("Revo3 Studio 中文使用指南", "正在加载 docs/USER_GUIDE_ZH.md ...");
+        openModalText("Revo3 Studio 中文操作教程", "正在加载 docs/USER_GUIDE_ZH.md ...");
         try {
           const r = await fetch("/api/docs/guide");
-          $("modal-body").textContent = await r.text();
+          openModalMarkdown("Revo3 Studio 中文操作教程", await r.text());
         } catch (err) {
-          $("modal-body").textContent = `加载指南失败：${err}`;
+          openModalText("Revo3 Studio 中文操作教程", `加载指南失败：${err}`);
         }
       });
     }

@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Revo3 Studio — U21T 仿真对齐与采数工作台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=032" />
+  <link rel="stylesheet" href="/static/styles.css?v=033" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark">R3</span>
       <span class="brand-title">Revo3 Studio</span>
-      <span class="brand-sub mono">v0.3.2 · U21T 21DoF · 115触觉</span>
+      <span class="brand-sub mono">v0.3.3 · U21T 21DoF · 115触觉</span>
     </div>
     <nav class="workspace-tabs" role="tablist">
       <button class="tab-btn active" data-tab="replay" role="tab">仿真对齐回放</button>
@@ -124,13 +124,33 @@
 
         <div class="scopes-wrap">
           <div class="subbar">
-            <div class="toolbar" style="gap:6px;min-width:0;">
-              <span id="replay-scopes-title" class="section-title" style="white-space:nowrap;">四轨波形</span>
+            <div class="toolbar" style="gap:5px;min-width:0;">
+              <div class="seg-group" id="replay-deck-modes" role="tablist" title="切换下方对照视图：同屏对照 / 115传感动态条图 / 四轨波形">
+                <button class="seg-btn active" data-deck="split">同屏对照</button>
+                <button class="seg-btn" data-deck="bars">115传感条图</button>
+                <button class="seg-btn" data-deck="scopes">四轨波形</button>
+              </div>
               <select id="scope-joint-select" title="选择第 1 轨观测组或单个关节（点击跳转，Shift+拖拽框选切片窗）"></select>
+              <select id="bar-finger-filter" title="按手指筛选或全部五指同看">
+                <option value="all" selected>全部五指 (115)</option>
+                <option value="thumb">仅拇指 (1–31)</option>
+                <option value="index">仅食指 (1–21)</option>
+                <option value="middle">仅中指 (1–21)</option>
+                <option value="ring">仅无名指 (1–21)</option>
+                <option value="little">仅小指 (1–21)</option>
+              </select>
+              <select id="bar-scale-select" title="条图纵轴 ADC 量程">
+                <option value="600" selected>量程 600</option>
+                <option value="1200">量程 1200</option>
+                <option value="auto">自适应</option>
+              </select>
             </div>
-            <span id="scope-hover-readout" class="mono muted scope-readout">悬停查看精确数值 · 点击跳转 · Shift+拖拽框选切片</span>
+            <span id="scope-hover-readout" class="mono muted scope-readout">悬停波形或条柱看精确读数 · 悬停条柱联动高亮上方点阵</span>
           </div>
-          <canvas id="replay-scopes-canvas"></canvas>
+          <div id="replay-bottom-deck" class="bottom-deck mode-split">
+            <canvas id="replay-scopes-canvas"></canvas>
+            <canvas id="replay-bars-canvas"></canvas>
+          </div>
         </div>
       </div>
     </section>
@@ -625,6 +645,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=032"></script>
+  <script src="/static/app.js?v=033"></script>
 </body>
 </html>
