@@ -1,5 +1,5 @@
 {
-  "schema": "revo3_calibration_probes_v1",
+  "schema": "revo3_calibration_probes_and_jigs_v2",
   "units": "mm",
   "pitch_derivation": {
     "thumb_min_pitch_mm": 2.57,
@@ -22,24 +22,196 @@
   },
   "files": {
     "point_1p8mm": {
-      "path": "/home/bingchenzhou/RevoLab/revo3_studio/probes/revo3_probe_point_1p8mm.stl",
+      "path": "revo3_probe_point_1p8mm.stl",
       "triangles": 3456,
       "volume_mm3": 7187.37,
       "bbox_mm": [
         13.0,
         13.0,
         111.4
-      ]
+      ],
+      "filename": "revo3_probe_point_1p8mm.stl"
     },
     "spread_6p0mm": {
-      "path": "/home/bingchenzhou/RevoLab/revo3_studio/probes/revo3_probe_spread_6p0mm.stl",
+      "path": "revo3_probe_spread_6p0mm.stl",
       "triangles": 3456,
       "volume_mm3": 7805.81,
       "bbox_mm": [
         13.0,
         13.0,
         111.5
-      ]
+      ],
+      "filename": "revo3_probe_spread_6p0mm.stl"
+    },
+    "jig_thumb_31pt": {
+      "filename": "revo3_jig_thumb_31pt.stl",
+      "path": "revo3_jig_thumb_31pt.stl",
+      "triangles": 177712,
+      "volume_mm3": 3119.53,
+      "bbox_mm": [
+        28.66,
+        24.99,
+        26.87
+      ],
+      "size_mb": 8.47,
+      "build": {
+        "params": {
+          "name": "thumb_31pt",
+          "clearance_mm": 0.45,
+          "wall_mm": 1.8,
+          "z_skirt_mm": 10.5,
+          "hole_diameter_mm": 2.1,
+          "countersink_mm": 0.15,
+          "slot_width_mm": 5.0,
+          "slot_center_y_mm": -0.6,
+          "slot_top_below_tip_mm": 7.5,
+          "mouth_chamfer_mm": 0.9,
+          "pitch_mm": 0.25
+        },
+        "elapsed_s": 1.27,
+        "vertices": 88796,
+        "triangles": 177712,
+        "is_watertight": true,
+        "is_winding_consistent": true,
+        "is_volume": true,
+        "components": 1,
+        "volume_mm3": 3119.53,
+        "bbox_mm": [
+          28.66,
+          24.99,
+          26.87
+        ]
+      },
+      "verification": {
+        "sweep_min_clearance_mm": 0.52,
+        "sweep_min_sdf_mm": 0.575,
+        "sweep_penetrations": 0,
+        "pip_clearance": {
+          "q=-10deg": {
+            "min_dist_mm": 2.81,
+            "penetrations": 0
+          },
+          "q=+0deg": {
+            "min_dist_mm": 2.94,
+            "penetrations": 0
+          },
+          "q=+15deg": {
+            "min_dist_mm": 3.05,
+            "penetrations": 0
+          },
+          "q=+30deg": {
+            "min_dist_mm": 3.04,
+            "penetrations": 0
+          }
+        },
+        "probe_1p8mm_blocked_taxels": [],
+        "min_probe_radial_clearance_mm": 0.142,
+        "max_probe_reach_depth_mm": 5.26,
+        "open_rim_holes": []
+      }
+    },
+    "jig_four_finger_21pt": {
+      "filename": "revo3_jig_four_finger_21pt.stl",
+      "path": "revo3_jig_four_finger_21pt.stl",
+      "triangles": 182492,
+      "volume_mm3": 3510.41,
+      "bbox_mm": [
+        24.45,
+        27.1,
+        29.17
+      ],
+      "size_mb": 8.7,
+      "build": {
+        "params": {
+          "name": "four_finger_21pt",
+          "clearance_mm": 0.45,
+          "wall_mm": 1.85,
+          "z_skirt_mm": 3.8,
+          "hole_diameter_mm": 2.2,
+          "countersink_mm": 0.25,
+          "slot_width_mm": 4.6,
+          "slot_center_y_mm": 0.0,
+          "slot_top_below_tip_mm": 7.0,
+          "mouth_chamfer_mm": 0.8,
+          "pitch_mm": 0.25
+        },
+        "elapsed_s": 1.17,
+        "vertices": 91206,
+        "triangles": 182492,
+        "is_watertight": true,
+        "is_winding_consistent": true,
+        "is_volume": true,
+        "components": 1,
+        "volume_mm3": 3510.41,
+        "bbox_mm": [
+          24.45,
+          27.1,
+          29.17
+        ]
+      },
+      "verification": {
+        "sweep_min_clearance_mm": 0.489,
+        "sweep_min_sdf_mm": 0.59,
+        "sweep_penetrations": 0,
+        "pip_clearance": {
+          "q=-10deg": {
+            "min_dist_mm": 2.44,
+            "penetrations": 0
+          },
+          "q=+0deg": {
+            "min_dist_mm": 2.65,
+            "penetrations": 0
+          },
+          "q=+15deg": {
+            "min_dist_mm": 2.67,
+            "penetrations": 0
+          },
+          "q=+30deg": {
+            "min_dist_mm": 2.61,
+            "penetrations": 0
+          }
+        },
+        "probe_1p8mm_blocked_taxels": [],
+        "min_probe_radial_clearance_mm": 0.193,
+        "max_probe_reach_depth_mm": 8.49,
+        "open_rim_holes": [
+          {
+            "id": 15,
+            "enclosed": "10/12"
+          },
+          {
+            "id": 17,
+            "enclosed": "11/12"
+          }
+        ]
+      }
+    },
+    "jig_hole_id_map": {
+      "filename": "revo3_jig_hole_id_map.png",
+      "path": "revo3_jig_hole_id_map.png"
+    },
+    "jig_verification_cutaway": {
+      "filename": "revo3_jig_verification_cutaway.png",
+      "path": "revo3_jig_verification_cutaway.png"
+    }
+  },
+  "jig_design": {
+    "four_finger_mold_equivalence": "All 4 fingers (index/middle/ring/little) share the exact same rigid CAD mold (vertex diff = 0.000 mm, taxel pos diff <= 0.13 mm, identical IDs 1..21) -> print 2 caps total.",
+    "slip_on_fit_features": [
+      "Undercut-free monotonic swept-insertion inner cavity along fingertip axis",
+      "0.45 mm nominal radial clearance + 45-deg proximal lead-in chamfer for tacky silicone",
+      "Wide dorsal (-X fingernail side, zero taxels) longitudinal flex-relief slot with circular stress-relief end",
+      "Proximal skirt verified >= 2.4 mm clear of PIP_Link across DIP q in [-10 deg, +30 deg]"
+    ],
+    "print_settings": {
+      "material": "Insulating PETG (preferred for dorsal flex elasticity) or PLA (never carbon-fiber/conductive)",
+      "orientation": "Mouth-down (flat proximal skirt Z=0 on build plate, dome apex UP)",
+      "nozzle_mm": 0.4,
+      "layer_height_mm": 0.12,
+      "wall_generator": "Arachne (critical for 0.43 mm ligament between thumb holes 16 & 22)",
+      "wall_loops": 3,
+      "supports": "None required (flat Z=0 mouth, gentle dome bridge at top apex)",
+      "xy_hole_compensation_mm": "+0.05 to +0.10 mm if your printer shrinks small holes so Ø1.8 mm probe slides freely"
     }
   }
 }

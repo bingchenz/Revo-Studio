@@ -408,14 +408,21 @@
       </div>
       <div class="pane-body">
         <div class="section">
-          <div class="section-title">Step 1 · 准备探针与空载基线</div>
+          <div class="section-title">Step 1 · 准备探针、定位指套与空载基线</div>
           <div id="calib-conn-summary" class="hint-line mono" style="margin-top:0;margin-bottom:6px;">正在同步连接与持久化进度...</div>
           <div class="btn-row" style="margin-bottom:6px;">
             <button id="btn-calib-baseline" class="btn secondary" style="flex:1;">一键采空载基线 (20帧)</button>
           </div>
-          <div class="btn-row">
-            <a class="btn ghost" href="/api/probes/point_1p8mm" download style="flex:1;border:1px solid var(--border);">Ø1.8mm 点探针 STL</a>
+          <div class="btn-row" style="margin-bottom:4px;">
+            <a class="btn ghost" href="/api/probes/point_1p8mm" download style="flex:1;border:1px solid var(--border);">Ø1.8mm 点探针</a>
             <a class="btn ghost" href="/api/probes/spread_6p0mm" download style="flex:1;border:1px solid var(--border);" title="可选：用于后续空间 PSF 扩散宽度验证">Ø6.0mm 扩散针</a>
+          </div>
+          <div class="btn-row" style="margin-bottom:4px;">
+            <a class="btn ghost" href="/api/probes/jig_thumb" download style="flex:1;border:1px solid var(--border);" title="大拇指 31 孔带背侧弹性槽定位指套（Ø2.10mm 导孔，0.45mm 单边套合间隙）">拇指 31孔指套</a>
+            <a class="btn ghost" href="/api/probes/jig_four_finger" download style="flex:1;border:1px solid var(--border);" title="食/中/无名/小指 4 指通用 21 孔定位指套（Ø2.20mm 导孔，同模通用）">四指通用 21孔套</a>
+          </div>
+          <div class="btn-row">
+            <a class="btn ghost" href="/api/probes/jig_id_map" target="_blank" style="flex:1;border:1px solid var(--border);" title="新标签查看/打印五视角孔位编号对照图">孔位编号对照图 (PNG)</a>
           </div>
         </div>
 

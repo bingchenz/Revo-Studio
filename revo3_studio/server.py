@@ -1251,11 +1251,15 @@ def create_app(
         mapping = {
             "point_1p8mm": probe_out_dir / "revo3_probe_point_1p8mm.stl",
             "spread_6p0mm": probe_out_dir / "revo3_probe_spread_6p0mm.stl",
+            "jig_thumb": probe_out_dir / "revo3_jig_thumb_31pt.stl",
+            "jig_four_finger": probe_out_dir / "revo3_jig_four_finger_21pt.stl",
+            "jig_id_map": probe_out_dir / "revo3_jig_hole_id_map.png",
+            "jig_cutaway": probe_out_dir / "revo3_jig_verification_cutaway.png",
             "specs": probe_out_dir / "revo3_probe_specs.json",
         }
         p = mapping.get(probe_name)
         if p is None or not p.exists():
-            raise HTTPException(status_code=404, detail="Probe file not found")
+            raise HTTPException(status_code=404, detail="Probe or jig file not found")
         return FileResponse(path=str(p), filename=p.name)
 
     return app

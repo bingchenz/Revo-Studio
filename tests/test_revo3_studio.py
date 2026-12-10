@@ -519,3 +519,38 @@ def test_fastapi_endpoints_calibration_guards_and_ws_broadcast(tmp_path: Path):
 
     r_rev = client.get("/api/revolab/status")
     assert r_rev.status_code == 200 and "diagnosis_zh" in r_rev.json()
+
+
+def test_fingertip_drill_jigs_watertight_and_downloadable():
+    import trimesh
+
+    probes_dir = Path(__file__).resolve().parent.parent / "probes"
+    specs_path = probes_dir / "revo3_probe_specs.json"
+    assert specs_path.exists()
+    specs = json.loads(specs_path.read_text(encoding="utf-8"))
+    assert specs["schema"] == "revo3_calibration_probes_and_jigs_v2"
+
+    for key, min_vol in [("jig_thumb_31pt", 2500.0), ("jig_four_finger_21pt", 2800.0)]:
+        entry = specs["files"][key]
+        stl_path = probes_dir / entry["filename"]
+        assert stl_path.exists(), f"Missing jig STL: {stl_path}"
+        mesh = trimesh.load(stl_path, force="mesh")
+        assert mesh.is_watertight, f"{stl_path.name} must be strictly watertight"
+        assert mesh.is_volume, f"{stl_path.name} must be a valid positive volume"
+        assert len(mesh.split(only_watertight=False)) == 1
+        assert mesh.volume > min_vol
+        assert mesh.bounds[0, 2] == pytest.approx(0.0, abs=0.05)
+        ver = entry["verification"]
+        assert ver["sweep_penetrations"] == 0
+        assert ver["sweep_min_clearance_mm"] >= 0.40
+        assert ver["probe_1p8mm_blocked_taxels"] == []
+        assert all(v["penetrations"] == 0 for v in ver["pip_clearance"].values())
+
+    assert (probes_dir / "revo3_jig_hole_id_map.png").exists()
+    assert (probes_dir / "revo3_jig_verification_cutaway.png").exists()
+
+    app = create_app(data_dirs=[], probes_dir=probes_dir)
+    client = TestClient(app)
+    for route in ("point_1p8mm", "spread_6p0mm", "jig_thumb", "jig_four_finger", "jig_id_map", "jig_cutaway", "specs"):
+        resp = client.get(f"/api/probes/{route}")
+        assert resp.status_code == 200 and len(resp.content) > 500
