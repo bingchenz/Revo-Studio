@@ -77,7 +77,47 @@ def _reorder_to_policy(arr: np.ndarray, src_order: Sequence[str], dst_order: Seq
     return arr[:, indices]
 
 
-def _extract_touch_115(row: dict[str, Any]) -> tuple[np.ndarray | None, np.ndarray | None]:
+def _extract_sensor_channel_perm(header: dict[str, Any]) -> dict[str, list[int]] | None:
+    """Extract optional per-finger 0-based SDK->official channel permutation from log header."""
+    rc = header.get("runtime_config") or {}
+    pe = header.get("policy_export") or {}
+    candidates = [
+        (rc.get("sensor_map") or {}).get("fingers"),
+        (pe.get("tactile") or {}).get("fingers"),
+        ((pe.get("tactile") or {}).get("sensor_mapping") or {}).get("fingers"),
+    ]
+    for fdict in candidates:
+        if not isinstance(fdict, dict):
+            continue
+        perm_by_finger: dict[str, list[int]] = {}
+        ok = True
+        for f in FINGERS:
+            entry = fdict.get(f)
+            if isinstance(entry, dict):
+                ch = entry.get("sdk_channel_ids_by_official_sensor_id")
+            else:
+                ch = None
+            n_exp = FINGER_TIP_COUNTS[f]
+            if not isinstance(ch, list) or len(ch) != n_exp:
+                ok = False
+                break
+            ch_int = [int(x) for x in ch]
+            if sorted(ch_int) == list(range(1, n_exp + 1)):
+                perm_by_finger[f] = [x - 1 for x in ch_int]
+            elif sorted(ch_int) == list(range(n_exp)):
+                perm_by_finger[f] = ch_int
+            else:
+                ok = False
+                break
+        if ok:
+            return perm_by_finger
+    return None
+
+
+def _extract_touch_115(
+    row: dict[str, Any],
+    sensor_perm: dict[str, list[int]] | None = None,
+) -> tuple[np.ndarray | None, np.ndarray | None]:
     raw_vec = None
     modules = row.get("touch_modules_sdk_order") or row.get("all_touch_modules_sdk_order")
     if isinstance(modules, dict):
@@ -91,7 +131,10 @@ def _extract_touch_115(row: dict[str, Any]) -> tuple[np.ndarray | None, np.ndarr
             if vals is None or len(vals) != FINGER_TIP_COUNTS[f]:
                 ok = False
                 break
-            parts.append(np.asarray(vals, dtype=np.float32))
+            arr = np.asarray(vals, dtype=np.float32)
+            if sensor_perm and f in sensor_perm:
+                arr = arr[sensor_perm[f]]
+            parts.append(arr)
         if ok:
             raw_vec = np.concatenate(parts, axis=0)
 
@@ -279,7 +322,8 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
         )
         rate_hz = float(header.get("rate_hz", 20.0))
         task = str(header.get("task") or rc.get("task") or "revo3_live")
-        object_name = str(rc.get("object") or tr.get("object") or "unknown")
+        grasp_cfg = rc.get("grasp") or {}
+        object_name = str(grasp_cfg.get("object") or rc.get("object") or tr.get("object") or "unknown")
         footer = rows[-1] if rows[-1].get("record_type") == "footer" else {}
         status = str(footer.get("status") or "completed")
 
@@ -297,7 +341,6 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
             init_health["touch_baseline_max_span"] = tb.get("max_observed_span")
             init_health["touch_baseline_frames"] = tb.get("frames")
         hi = stages.get("hand_initialized") or {}
-        grasp_cfg = rc.get("grasp") or {}
         if hi and "q_rad" in hi and "q_rad" in grasp_cfg:
             q_init = np.asarray(hi["q_rad"], dtype=np.float64)
             q_tpl = np.asarray(grasp_cfg["q_rad"], dtype=np.float64)
@@ -307,8 +350,18 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
                 init_health["q0_max_error_deg"] = round(float(errs[wi]), 2)
                 init_health["q0_mean_error_deg"] = round(float(errs.mean()), 2)
                 init_health["q0_worst_joint"] = joint_order[wi] if wi < len(joint_order) else str(wi)
+        init_health["grasp_object"] = grasp_cfg.get("object") or object_name
         init_health["grasp_row"] = grasp_cfg.get("row")
         init_health["grasp_scale"] = grasp_cfg.get("scale")
+        exp_cfg = rc.get("experiment") or {}
+        if exp_cfg.get("method"):
+            init_health["method"] = exp_cfg.get("method")
+        if tr.get("model_group"):
+            init_health["model_group"] = tr.get("model_group")
+        if tr.get("pair_id"):
+            init_health["pair_id"] = tr.get("pair_id")
+        if rc.get("control_substeps") is not None:
+            init_health["control_substeps"] = rc.get("control_substeps")
         init_health["velocity_source"] = rc.get("velocity_source", "unknown")
 
         frames = [r for r in rows if r.get("record_type") == "frame"]
@@ -343,16 +396,18 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
                 dq_list.append([0.0] * q_rad.shape[1])
         dq_rad_s = np.asarray(dq_list, dtype=np.float64)
 
-        # Optional motor current (100Hz upgraded telemetry or RevoStudio recordings)
+        # Optional motor current (deploy/revo3 MotorStateSnapshot.current_sdk_ma or RevoStudio recordings)
         cur_list = []
         has_cur = False
         for r in frames:
             mt = r.get("motor_telemetry") or {}
-            if "currents_ma" in mt and len(mt["currents_ma"]) == 21:
-                cur_list.append(mt["currents_ma"])
-                has_cur = True
-            elif "current_sdk_ma" in r and len(r["current_sdk_ma"]) == 21:
-                cur_list.append(r["current_sdk_ma"])
+            cur_vec = mt.get("current_sdk_ma")
+            if not (isinstance(cur_vec, list) and len(cur_vec) == 21):
+                cur_vec = mt.get("currents_ma")
+            if not (isinstance(cur_vec, list) and len(cur_vec) == 21):
+                cur_vec = r.get("current_sdk_ma")
+            if isinstance(cur_vec, list) and len(cur_vec) == 21:
+                cur_list.append(cur_vec)
                 has_cur = True
             else:
                 cur_list.append([0.0] * 21)
@@ -362,10 +417,11 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
             else None
         )
 
-        # Tactile
+        # Tactile (apply header sensor_map permutation when present)
+        sensor_perm = _extract_sensor_channel_perm(header)
         raw_list, bits_list = [], []
         for r in frames:
-            rv, bv = _extract_touch_115(r)
+            rv, bv = _extract_touch_115(r, sensor_perm=sensor_perm)
             if rv is not None:
                 raw_list.append(rv)
             if bv is not None:

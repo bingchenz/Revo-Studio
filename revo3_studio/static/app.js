@@ -27,6 +27,8 @@
   let LAST_CALIB_DATA = null;
   let SHOW_VIDEO_MODE = false;
   let REVOLAB_STATUS = null;
+  let ACTIVE_BRIDGE_JOB_ID = null;
+  let BRIDGE_POLL_TIMER = null;
 
   const camLive = { yaw: -0.65, pitch: 0.35, zoom: 1.0, dragging: false, lx: 0, ly: 0 };
   const camReplay = { yaw: -0.82, pitch: 0.32, zoom: 1.08, dragging: false, lx: 0, ly: 0 };
@@ -464,12 +466,25 @@
 
   // ---------- 工作区 2：实时监控 ----------
   function renderLiveFrame(frame) {
+    if (frame.error) {
+      if ($("live-conn-msg")) {
+        $("live-conn-msg").textContent = frame.error;
+        $("live-conn-msg").style.color = "#f87171";
+      }
+      return;
+    }
     LAST_LIVE_FRAME = frame;
     if (LIVE_PAUSED) return;
 
     const r = frame.resources || {};
     if ($("live-status-text")) $("live-status-text").textContent = `${frame.mode === "hardware" ? "真机" : "模拟源"} · 20 Hz`;
     if ($("res-mem")) $("res-mem").textContent = `内存 ${r.mem_used_pct ?? "—"}%`;
+    if ($("live-baseline-msg") && r.baseline_active !== undefined) {
+      $("live-baseline-msg").textContent = r.baseline_active
+        ? "基线状态：已启用空载扣零（二值基于 ΔADC）"
+        : "基线状态：未扣零（原始 ADC 直判）";
+      $("live-baseline-msg").style.color = r.baseline_active ? "#10b981" : "";
+    }
 
     if (r.recording) {
       $("rec-badge").className = "badge danger";
@@ -567,10 +582,12 @@
         ? `<span class="badge warn">${t.anomaly_count} 项异常</span>`
         : `<span class="badge neutral">正常</span>`;
       const objCn = SHAPE_CN[t.object] || (t.object === "unloaded" ? "空载扫频" : t.object);
+      const scaleTxt = t.grasp_scale != null ? ` ×${Number(t.grasp_scale).toFixed(1)}` : "";
+      const curTag = t.has_current ? `<span class="badge neutral">电流</span>` : "";
       return `<div class="vault-item ${active}" data-id="${t.trial_id}">
         <div class="vault-item-title" title="${t.path}">${t.title}</div>
-        <div class="vault-item-meta mono">${objCn} · ${t.duration_s}s (${t.num_frames}帧)</div>
-        <div class="vault-badges">${simTag}${anomTag}</div>
+        <div class="vault-item-meta mono">${objCn}${scaleTxt} · ${t.duration_s}s (${t.num_frames}帧)</div>
+        <div class="vault-badges">${simTag}${curTag}${anomTag}</div>
       </div>`;
     }).join("") || `<div class="pane-body muted">当前筛选条件下无试验记录</div>`;
 
@@ -756,17 +773,19 @@
         q: ACTIVE_FRAME_DATA.q_deg[i],
         qs: ACTIVE_FRAME_DATA.sim_q_deg ? ACTIVE_FRAME_DATA.sim_q_deg[i] : null,
         u: ACTIVE_FRAME_DATA.target_deg[i],
+        cur: ACTIVE_FRAME_DATA.current_ma ? ACTIVE_FRAME_DATA.current_ma[i] : null,
         err,
       }))
       .sort((a, b) => Math.abs(b.err) - Math.abs(a.err))
       .slice(0, 5);
     $("replay-top-joints").innerHTML = ranked.map((r) => `
-      <tr class="${Math.abs(r.err) >= 12 ? "danger" : Math.abs(r.err) >= 6 ? "warn" : ""}">
+      <tr class="${Math.abs(r.err) >= 12 || (r.cur != null && Math.abs(r.cur) >= 570) ? "danger" : Math.abs(r.err) >= 6 || (r.cur != null && Math.abs(r.cur) >= 510) ? "warn" : ""}">
         <td>${r.name.replace("right_", "").replace("_joint", "")}</td>
         <td class="num">${r.q.toFixed(1)}</td>
         <td class="num">${r.qs != null ? r.qs.toFixed(1) : "—"}</td>
         <td class="num">${r.u.toFixed(1)}</td>
         <td class="num">${r.err >= 0 ? "+" : ""}${r.err.toFixed(1)}</td>
+        <td class="num">${r.cur != null ? r.cur.toFixed(0) : "—"}</td>
       </tr>`).join("");
 
     renderScopes();
@@ -917,6 +936,46 @@
   }
 
   // ---------- RevoLab PhysX 复现桥接 ----------
+  function setBridgeRunningUI(jobId) {
+    ACTIVE_BRIDGE_JOB_ID = jobId;
+    const stopBtn = $("btn-stop-bridge");
+    if (stopBtn) stopBtn.style.display = jobId ? "inline-flex" : "none";
+  }
+
+  function pollBridgeJob(jobId) {
+    if (BRIDGE_POLL_TIMER) { clearInterval(BRIDGE_POLL_TIMER); BRIDGE_POLL_TIMER = null; }
+    setBridgeRunningUI(jobId);
+    const el = $("bridge-status");
+    BRIDGE_POLL_TIMER = setInterval(async () => {
+      try {
+        const jr = await fetch(`/api/revolab/jobs/${jobId}`);
+        if (!jr.ok) {
+          clearInterval(BRIDGE_POLL_TIMER); BRIDGE_POLL_TIMER = null; setBridgeRunningUI(null);
+          return;
+        }
+        const jd = await jr.json();
+        if (jd.status === "running") {
+          el.style.color = "#38bdf8";
+          el.textContent = `${jd.gui ? "Isaac Sim 视口" : "PhysX"} 运行中 (${jobId})...\n${(jd.log_tail || "").split("\n").slice(-2).join("\n")}`;
+        } else {
+          clearInterval(BRIDGE_POLL_TIMER); BRIDGE_POLL_TIMER = null; setBridgeRunningUI(null);
+          if (jd.status === "completed") {
+            el.style.color = "#10b981";
+            el.textContent = "PhysX 动作复现完成，正在刷新 3D 物体场景与触觉对齐...";
+            await loadTrialVault(ACTIVE_TRIAL ? ACTIVE_TRIAL.trial_id : jd.trial_id);
+          } else {
+            el.style.color = "#f87171";
+            el.textContent = `复现退出 (code=${jd.returncode})\n${jd.log_tail || ""}`;
+          }
+        }
+      } catch (err) {
+        clearInterval(BRIDGE_POLL_TIMER); BRIDGE_POLL_TIMER = null; setBridgeRunningUI(null);
+        el.style.color = "#f87171";
+        el.textContent = `状态轮询异常：${err}`;
+      }
+    }, 1500);
+  }
+
   async function loadRevolabStatus() {
     try {
       const res = await fetch("/api/revolab/status");
@@ -929,6 +988,10 @@
       const cfgs = REVOLAB_STATUS.available_low_torque_cfgs || [];
       sel.innerHTML = `<option value="">默认基准环境 (11/19 environment.pt)</option>` +
         cfgs.slice(-8).reverse().map((c) => `<option value="${c}">${c.split("/").pop()}</option>`).join("");
+
+      if (REVOLAB_STATUS.active_job_id) {
+        pollBridgeJob(REVOLAB_STATUS.active_job_id);
+      }
     } catch (_) {}
   }
 
@@ -936,7 +999,7 @@
     if (!ACTIVE_TRIAL) return;
     const el = $("bridge-status");
     el.style.color = "#9aa5b6";
-    el.textContent = gui ? "正在拉起 Isaac Sim 3D 视口..." : "正在提交 RevoLab PhysX 后台复现...";
+    el.textContent = gui ? "正在拉起 Isaac Sim 3D 视口（含匹配物体与尺度）..." : "正在提交 RevoLab PhysX 后台复现...";
     const res = await fetch("/api/revolab/replay", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -945,7 +1008,7 @@
         mode: $("bridge-mode").value,
         low_torque_cfg: $("bridge-lt-cfg").value || null,
         gui,
-        record_video: !gui,
+        record_video: !gui && Boolean($("chk-bridge-video") && $("chk-bridge-video").checked),
       }),
     });
     const d = await res.json();
@@ -960,27 +1023,34 @@
       return;
     }
     el.style.color = "#38bdf8";
-    el.textContent = `复现任务已启动 (${d.job_id})，等待 PhysX 运行完成...`;
-    const timer = setInterval(async () => {
-      const jr = await fetch(`/api/revolab/jobs/${d.job_id}`);
-      const jd = await jr.json();
-      if (jd.status === "running") {
-        el.textContent = `PhysX 运行中 (${d.job_id})...\n${(jd.log_tail || "").split("\n").slice(-2).join("\n")}`;
-      } else {
-        clearInterval(timer);
-        if (jd.status === "completed") {
-          el.style.color = "#10b981";
-          el.textContent = "PhysX 动作复现完成，正在刷新 3D 物体场景与触觉对齐...";
-          await loadTrialVault(ACTIVE_TRIAL.trial_id);
-        } else {
-          el.style.color = "#f87171";
-          el.textContent = `复现退出 (code=${jd.returncode})\n${jd.log_tail || ""}`;
-        }
-      }
-    }, 1500);
+    el.textContent = `复现任务已启动 (${d.job_id})，等待 PhysX 初始化...`;
+    pollBridgeJob(d.job_id);
+  }
+
+  async function stopActiveBridgeJob() {
+    if (!ACTIVE_BRIDGE_JOB_ID) return;
+    const jid = ACTIVE_BRIDGE_JOB_ID;
+    const el = $("bridge-status");
+    el.textContent = `正在停止任务 ${jid}...`;
+    await fetch(`/api/revolab/jobs/${jid}/stop`, { method: "POST" });
+    if (BRIDGE_POLL_TIMER) { clearInterval(BRIDGE_POLL_TIMER); BRIDGE_POLL_TIMER = null; }
+    setBridgeRunningUI(null);
+    el.style.color = "#f59e0b";
+    el.textContent = `已手动停止复现任务 (${jid})`;
+    await loadTrialVault(ACTIVE_TRIAL ? ACTIVE_TRIAL.trial_id : null);
   }
 
   // ---------- 工作区 3：触觉标定实验 ----------
+  function syncCalibPointMax() {
+    const finger = $("calib-finger").value;
+    const maxPt = finger === "thumb" ? 31 : 21;
+    const inp = $("calib-point-id");
+    if (inp) {
+      inp.max = maxPt;
+      if (Number(inp.value) > maxPt) inp.value = 1;
+    }
+  }
+
   async function runCalibSim() {
     const finger = $("calib-finger").value;
     const sigma = Number($("calib-sigma").value) || 1.7;
@@ -994,19 +1064,129 @@
     renderCalibResult(LAST_CALIB_DATA);
   }
 
+  async function captureLiveCalibPoint() {
+    const finger = $("calib-finger").value;
+    const ptId = Number($("calib-point-id").value) || 1;
+    const res = await fetch("/api/calibration/live/capture_point", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ finger, official_sensor_id: ptId, window_frames: 20 }),
+    });
+    const d = await res.json();
+    const st = $("calib-live-status");
+    if (!res.ok) {
+      st.style.color = "#f87171";
+      st.textContent = d.detail || "捕获失败";
+      return;
+    }
+    st.style.color = "#10b981";
+    st.textContent = `${FINGER_CN[finger]} #${d.official_sensor_id} 已捕获（峰值 ${d.peak_max} @SDK#${d.peak_channel_1based}）· 进度 ${d.captured_count}/${d.total_taxels}`;
+    if (ptId < d.total_taxels) $("calib-point-id").value = ptId + 1;
+  }
+
+  async function solveLiveCalibFinger() {
+    const finger = $("calib-finger").value;
+    const res = await fetch("/api/calibration/live/solve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ finger }),
+    });
+    const d = await res.json();
+    const st = $("calib-live-status");
+    if (!res.ok) {
+      st.style.color = "#f87171";
+      st.textContent = d.detail || "求解失败";
+      return;
+    }
+    LAST_CALIB_DATA = d;
+    renderCalibResult(LAST_CALIB_DATA);
+    st.style.color = d.result.passed ? "#10b981" : "#f59e0b";
+    st.textContent = d.result.passed
+      ? `${FINGER_CN[finger]} 实测双射通过门控并已应用到实时通道映射`
+      : `${FINGER_CN[finger]} 存在异常点位 [${d.result.flagged_official_ids.join(", ")}]，请重采对应点`;
+  }
+
+  async function resetLiveCalibFinger() {
+    const finger = $("calib-finger").value;
+    await fetch("/api/calibration/live/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ finger }),
+    });
+    $("calib-point-id").value = 1;
+    $("calib-live-status").style.color = "";
+    $("calib-live-status").textContent = `${FINGER_CN[finger]} 实测采点已清空（0 点）`;
+  }
+
+  async function uploadRealMatrixJson(file) {
+    const st = $("calib-live-status");
+    try {
+      const text = await file.text();
+      const payload = JSON.parse(text);
+      const body = {
+        finger: payload.finger || $("calib-finger").value,
+        response_matrix: payload.response_matrix,
+        baseline_std: payload.baseline_std,
+      };
+      const res = await fetch("/api/calibration/bijection/solve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        st.style.color = "#f87171";
+        st.textContent = `实测矩阵求解失败：${d.detail}`;
+        return;
+      }
+      LAST_CALIB_DATA = d;
+      renderCalibResult(LAST_CALIB_DATA);
+      st.style.color = d.result.passed ? "#10b981" : "#f59e0b";
+      st.textContent = `已导入实测矩阵 (${FINGER_CN[d.result.finger]})：${d.result.passed ? "通过全部 3 重门控" : "门控拦截，需检查标红点"}`;
+    } catch (err) {
+      st.style.color = "#f87171";
+      st.textContent = `JSON 解析失败：${err}`;
+    }
+  }
+
+  async function runCurrentThresholdsFromTrial() {
+    const trialId = $("parity-trial-select").value;
+    const outEl = $("calib-th-result");
+    if (!trialId) return;
+    const res = await fetch("/api/calibration/thresholds/from_trial", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ trial_id: trialId, unloaded_seconds: 1.0, contact_current_delta_ma: 45.0 }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      outEl.style.color = "#f87171";
+      outEl.textContent = d.detail || "阈值标定失败";
+      return;
+    }
+    const parts = FINGERS.map((f) => `${FINGER_CN[f]} ${d.per_finger[f].median_on}/${d.per_finger[f].median_off} (σ=${d.per_finger[f].median_noise_std})`);
+    outEl.style.color = "#10b981";
+    outEl.textContent = `接触帧 ${d.contact_frames}/${d.total_frames} · 活跃点 ${d.active_taxels_observed}/115\n中位 on/off: ${parts.join(" · ")}`;
+  }
+
   function renderCalibResult(data) {
     const r = data.result;
-    $("calib-overall-badge").textContent = r.passed ? "检验通过" : "数学门控拦截";
-    $("calib-overall-badge").className = `badge ${r.passed ? "ok" : "danger"}`;
-    $("calib-psf-meta").textContent = `拟合硅胶 PSF σ = ${r.metrics.fitted_psf_sigma_mm} mm (R²=${r.metrics.psf_fit_r2})`;
+    const isDemo = data.source === "synthetic_demo";
+    const srcLbl = isDemo ? "算法模拟演示（合成）" : "真机实测标定";
+    $("calib-overall-badge").textContent = r.passed
+      ? (isDemo ? "演示通过" : "实测通过")
+      : "数学门控拦截";
+    $("calib-overall-badge").className = `badge ${r.passed ? (isDemo ? "neutral" : "ok") : "danger"}`;
+    $("calib-psf-meta").textContent = `[${srcLbl}] 拟合硅胶 PSF σ = ${r.metrics.fitted_psf_sigma_mm} mm (R²=${r.metrics.psf_fit_r2})`;
 
     const rows = [
+      ["数据来源", srcLbl],
       ["门控 1A · 严格双射", r.gates.bijection ? "通过" : "失败"],
       ["门控 1B · 最小信噪比", `${r.metrics.min_snr}σ (${r.gates.snr_and_separation ? "通过" : "失败"})`],
       ["门控 1B · 峰次分离比", `${r.metrics.min_separation_ratio}×`],
       ["门控 1C · 距离-串扰 r", `${r.metrics.spearman_r_dist_crosstalk} (${r.gates.spatial_monotonicity ? "通过" : "失败"})`],
       ["拟合硅胶 PSF σ", `${r.metrics.fitted_psf_sigma_mm} mm`],
-      ["按错注入测试", data.injected_swap ? `交换行 ${data.injected_swap.join("↔")}` : "无（干净数据）"],
+      ["按错注入测试", data.injected_swap ? `交换行 ${data.injected_swap.join("↔")}` : "无"],
     ];
     $("calib-gates-tbody").innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
     $("calib-flagged").textContent = r.flagged_official_ids.length
@@ -1165,14 +1345,37 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: $("live-mode-select").value,
+          backend: $("live-backend-select") ? $("live-backend-select").value : "stark",
           port: $("live-port").value.trim() || null,
-          slave_id: Number($("live-slave").value) || 127,
+          slave_id: Number($("live-slave").value) || 126,
         }),
       });
       const d = await res.json();
-      $("live-conn-msg").textContent = d.error || d.message || `已连接 ${d.port || d.mode}`;
-      $("live-conn-msg").style.color = d.error ? "#f87171" : "#10b981";
+      $("live-conn-msg").textContent = d.error || d.warning || d.message || `已连接 ${d.port || d.mode} (${d.sdk_backend || ""})`;
+      $("live-conn-msg").style.color = d.error ? "#f87171" : (d.warning ? "#f59e0b" : "#10b981");
     });
+
+    if ($("btn-baseline-capture")) {
+      $("btn-baseline-capture").addEventListener("click", async () => {
+        $("live-baseline-msg").textContent = "正在采集 20 帧空载基线...";
+        const res = await fetch("/api/live/baseline/capture?frames=20", { method: "POST" });
+        const d = await res.json();
+        if (res.ok) {
+          $("live-baseline-msg").style.color = "#10b981";
+          $("live-baseline-msg").textContent = `空载基线已锁存 (${d.frames}帧 · σ中位=${d.baseline_std_median})`;
+        } else {
+          $("live-baseline-msg").style.color = "#f87171";
+          $("live-baseline-msg").textContent = d.detail || "基线采集失败";
+        }
+      });
+    }
+    if ($("btn-baseline-clear")) {
+      $("btn-baseline-clear").addEventListener("click", async () => {
+        await fetch("/api/live/baseline/clear", { method: "POST" });
+        $("live-baseline-msg").style.color = "";
+        $("live-baseline-msg").textContent = "基线状态：未扣零（原始 ADC 直判）";
+      });
+    }
 
     $("btn-rec-toggle").addEventListener("click", async () => {
       const isRec = $("btn-rec-toggle").classList.contains("recording");
@@ -1228,7 +1431,20 @@
       if (!ACTIVE_TRIAL || ACTIVE_TRIAL.num_frames === 0) return;
       const rect = e.target.getBoundingClientRect();
       const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 52) / Math.max(10, rect.width - 64)));
-      seekFrame(Math.round(frac * (ACTIVE_TRIAL.num_frames - 1)));
+      const s = ACTIVE_TRIAL.series || {};
+      const ts = s.t_s || [];
+      const fIdx = s.frame_indices || [];
+      if (ts.length > 1 && fIdx.length === ts.length) {
+        const targetT = frac * ts[ts.length - 1];
+        let best = 0, bestDiff = Infinity;
+        for (let i = 0; i < ts.length; i++) {
+          const diff = Math.abs(ts[i] - targetT);
+          if (diff < bestDiff) { bestDiff = diff; best = fIdx[i]; }
+        }
+        seekFrame(best);
+      } else {
+        seekFrame(Math.round(frac * (ACTIVE_TRIAL.num_frames - 1)));
+      }
     });
 
     $("slice-tag-chips").querySelectorAll(".chip-btn").forEach((b) => {
@@ -1257,11 +1473,31 @@
 
     $("btn-run-physx").addEventListener("click", () => triggerRevolabReplay(false));
     $("btn-run-gui").addEventListener("click", () => triggerRevolabReplay(true));
+    if ($("btn-stop-bridge")) $("btn-stop-bridge").addEventListener("click", stopActiveBridgeJob);
 
+    $("calib-finger").addEventListener("change", syncCalibPointMax);
     $("btn-calib-sim").addEventListener("click", runCalibSim);
+    if ($("btn-calib-capture-pt")) $("btn-calib-capture-pt").addEventListener("click", captureLiveCalibPoint);
+    if ($("btn-calib-live-solve")) $("btn-calib-live-solve").addEventListener("click", solveLiveCalibFinger);
+    if ($("btn-calib-live-reset")) $("btn-calib-live-reset").addEventListener("click", resetLiveCalibFinger);
+    if ($("calib-matrix-file")) {
+      $("calib-matrix-file").addEventListener("change", (e) => {
+        if (e.target.files && e.target.files[0]) uploadRealMatrixJson(e.target.files[0]);
+        e.target.value = "";
+      });
+    }
+    if ($("btn-calib-thresholds")) $("btn-calib-thresholds").addEventListener("click", runCurrentThresholdsFromTrial);
     $("btn-run-parity").addEventListener("click", runParityDemo);
-    $("btn-download-map").addEventListener("click", () => {
-      window.open("/api/calibration/sensor_map.yaml", "_blank");
+    $("btn-download-map").addEventListener("click", async () => {
+      const stRes = await fetch("/api/calibration/status");
+      const st = await stRes.json();
+      const hasReal = Object.keys(st.real_calibrated_fingers || {}).length > 0;
+      if (hasReal) {
+        window.open("/api/calibration/sensor_map.yaml", "_blank");
+      } else {
+        const ok = window.confirm("当前尚未完成真实硬件标定，仅运行了算法模拟演示。\n确认下载“仅限演示（verified: false，严禁上真机）”的样例 YAML 吗？");
+        if (ok) window.open("/api/calibration/sensor_map.yaml?allow_demo=true", "_blank");
+      }
     });
 
     window.addEventListener("keydown", (e) => {

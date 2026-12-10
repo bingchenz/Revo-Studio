@@ -145,9 +145,14 @@
                 <option value="">默认基准环境 (environment.pt)</option>
               </select>
             </div>
+            <label class="toggle-inline" style="margin:4px 0 6px;font-size:11px;">
+              <input id="chk-bridge-video" type="checkbox" />
+              <span>同步录制 RTX 视频（5 Hz，较慢；不勾选则极速仅出 3D 场景）</span>
+            </label>
             <div class="btn-row">
               <button id="btn-run-physx" class="btn primary" style="flex:1;">后台 PhysX 复现</button>
               <button id="btn-run-gui" class="btn secondary">Isaac Sim 视口</button>
+              <button id="btn-stop-bridge" class="btn ghost" style="display:none;color:#f87171;">停止</button>
             </div>
             <div id="bridge-status" class="hint-line mono">正在检测 RevoLab GPU 仿真环境...</div>
           </div>
@@ -184,7 +189,7 @@
           <div style="margin-top:8px;">
             <table class="data-table mono">
               <thead>
-                <tr><th>关节</th><th class="num">实机°</th><th class="num">仿真°</th><th class="num">目标°</th><th class="num">差°</th></tr>
+                <tr><th>关节</th><th class="num">实机°</th><th class="num">仿真°</th><th class="num">目标°</th><th class="num">差°</th><th class="num">mA</th></tr>
               </thead>
               <tbody id="replay-top-joints"></tbody>
             </table>
@@ -216,10 +221,18 @@
             </select>
           </div>
           <div class="form-row">
+            <label>SDK 后端</label>
+            <select id="live-backend-select">
+              <option value="stark" selected>bc-stark-sdk (v3_*)</option>
+              <option value="revo3">bc-revo3-sdk (revo3_*)</option>
+              <option value="auto">自动检测</option>
+            </select>
+          </div>
+          <div class="form-row">
             <label>串口 / ID</label>
             <div class="inline-pair">
-              <input id="live-port" type="text" placeholder="/dev/ttyUSB0" />
-              <input id="live-slave" type="number" value="127" class="w-64" />
+              <input id="live-port" type="text" placeholder="/dev/ttyUSB0 (留空自动)" />
+              <input id="live-slave" type="number" value="126" class="w-64" />
             </div>
           </div>
           <button id="btn-live-connect" class="btn secondary" style="width:100%;">连接 / 切换</button>
@@ -256,7 +269,7 @@
         </div>
 
         <div class="section">
-          <div class="section-title">二值滞回阈值 (ADC)</div>
+          <div class="section-title">二值滞回阈值与空载扣零 (ADC)</div>
           <div class="form-row">
             <label>开 / 关</label>
             <div class="inline-pair">
@@ -265,6 +278,11 @@
               <button id="btn-th-apply" class="btn secondary">应用</button>
             </div>
           </div>
+          <div class="btn-row" style="margin-top:6px;">
+            <button id="btn-baseline-capture" class="btn secondary" style="flex:1;">采空载基线 (20帧)</button>
+            <button id="btn-baseline-clear" class="btn ghost">清除</button>
+          </div>
+          <div id="live-baseline-msg" class="hint-line mono">基线状态：未扣零（原始 ADC 直判）</div>
         </div>
       </div>
     </aside>
@@ -336,7 +354,7 @@
         </div>
 
         <div class="section">
-          <div class="section-title">Step 2 · 空间双射与硅胶 PSF 数学检验</div>
+          <div class="section-title">Step 2 · 空间双射与硅胶 PSF 标定</div>
           <div class="form-row">
             <label>测试手指</label>
             <select id="calib-finger">
@@ -348,36 +366,59 @@
             </select>
           </div>
           <div class="form-row">
-            <label>硅胶 PSF σ</label>
-            <input id="calib-sigma" type="number" value="1.7" step="0.1" min="0.5" max="5.0" />
+            <label>实测逐点</label>
+            <div class="inline-pair">
+              <input id="calib-point-id" type="number" value="1" min="1" max="31" class="w-64" title="当前按压的官方 CAD 点位 ID" />
+              <button id="btn-calib-capture-pt" class="btn secondary" style="flex:1;">捕获峰值</button>
+              <button id="btn-calib-live-solve" class="btn primary">求解</button>
+            </div>
           </div>
-          <label class="toggle-inline">
-            <input id="calib-inject-swap" type="checkbox" />
-            <span>注入人为按错测试（验证数学门控自动拦截）</span>
-          </label>
-          <button id="btn-calib-sim" class="btn primary" style="width:100%;">运行数学门控检验</button>
+          <div class="btn-row" style="margin-top:6px;">
+            <label class="btn ghost" style="flex:1;text-align:center;cursor:pointer;">
+              导入实测矩阵 JSON
+              <input id="calib-matrix-file" type="file" accept=".json" style="display:none;" />
+            </label>
+            <button id="btn-calib-live-reset" class="btn ghost">清空点位</button>
+          </div>
+          <div id="calib-live-status" class="hint-line mono">实测采点进度：0 点（接真机后先采空载基线，再逐点按压捕获）</div>
+          <details class="details-fold" style="margin-top:8px;">
+            <summary>算法模拟演示（合成数据，不覆盖真机映射）</summary>
+            <div style="margin-top:6px;">
+              <div class="form-row">
+                <label>模拟 PSF σ</label>
+                <input id="calib-sigma" type="number" value="1.7" step="0.1" min="0.5" max="5.0" />
+              </div>
+              <label class="toggle-inline">
+                <input id="calib-inject-swap" type="checkbox" />
+                <span>注入人为按错测试（验证数学门控拦截）</span>
+              </label>
+              <button id="btn-calib-sim" class="btn secondary" style="width:100%;margin-top:6px;">运行算法模拟演示</button>
+            </div>
+          </details>
         </div>
 
         <div class="section">
-          <div class="section-title">Step 3 · 仿真 vs 真机触觉对齐试算</div>
+          <div class="section-title">Step 3 · 电流阈值标定 &amp; 敏感度试算</div>
           <div class="form-row">
             <label>真机数据包</label>
             <select id="parity-trial-select"></select>
           </div>
-          <div class="form-row">
+          <button id="btn-calib-thresholds" class="btn secondary" style="width:100%;margin-bottom:6px;">按电流标定五指滞回阈值</button>
+          <div id="calib-th-result" class="hint-line mono">需选含原始 ADC + 电机电流的真机包（如 12/04 闭环日志）</div>
+          <div class="form-row" style="margin-top:8px;">
             <label>PSF σ / 阈值</label>
             <div class="inline-pair">
               <input id="parity-sigma" type="number" value="1.7" step="0.1" />
               <input id="parity-thresh" type="number" value="0.35" step="0.05" />
             </div>
           </div>
-          <button id="btn-run-parity" class="btn secondary" style="width:100%;">对比 8mm 过扩散 vs PSF 标定</button>
+          <button id="btn-run-parity" class="btn ghost" style="width:100%;">敏感度试算：8mm 过扩散 vs PSF（合成代理）</button>
           <table class="data-table mono" style="margin-top:8px;">
             <thead>
-              <tr><th>指标</th><th class="num">旧 8mm</th><th class="num">PSF 标定</th></tr>
+              <tr><th>指标 (合成代理)</th><th class="num">8mm 过扩散</th><th class="num">PSF 标定</th></tr>
             </thead>
             <tbody id="parity-tbody">
-              <tr><td colspan="3" class="muted">点击按钮对比二值触觉一致性</td></tr>
+              <tr><td colspan="3" class="muted">离线敏感度试算，非真机二次修正</td></tr>
             </tbody>
           </table>
         </div>

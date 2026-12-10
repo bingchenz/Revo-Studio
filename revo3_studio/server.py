@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .fault_slice import export_fault_slice
-from .hardware_spec import FINGERS, PACKAGE_ROOT, Revo3HandModel
+from .hardware_spec import FINGER_TIP_COUNTS, FINGERS, PACKAGE_ROOT, Revo3HandModel
 from .live_source import LiveRevo3Manager
 from .probe_stl import generate_all_probes
 from .revolab_replay_bridge import (
@@ -52,7 +52,9 @@ class EventTagRequest(BaseModel):
 class ModeSwitchRequest(BaseModel):
     mode: str = "mock"
     port: str | None = None
-    slave_id: int = 127
+    slave_id: int = 126
+    baudrate: int = 5000000
+    backend: str = "stark"
 
 
 class SliceExportRequest(BaseModel):
@@ -69,6 +71,16 @@ class BijectionCalibRequest(BaseModel):
     baseline_std: list[float]
 
 
+class LiveCapturePointRequest(BaseModel):
+    finger: str
+    official_sensor_id: int
+    window_frames: int = 20
+
+
+class LiveCalibFingerRequest(BaseModel):
+    finger: str
+
+
 class MockBijectionRequest(BaseModel):
     finger: str = "thumb"
     true_psf_sigma_mm: float = 1.7
@@ -76,11 +88,25 @@ class MockBijectionRequest(BaseModel):
     seed: int = 42
 
 
+class ThresholdSolveRequest(BaseModel):
+    unloaded_adc: list[list[float]]
+    loaded_adc: list[list[float]]
+    motor_current_ma: list[float]
+    contact_current_delta_ma: float = 45.0
+
+
+class ThresholdFromTrialRequest(BaseModel):
+    trial_id: str
+    unloaded_seconds: float = 1.0
+    contact_current_delta_ma: float = 45.0
+
+
 class ParityCheckRequest(BaseModel):
     trial_id: str
-    sim_clearance_mm: float = 1.0
+    inflated_radius_mm: float = 8.0
+    sim_clearance_mm: float | None = None
     sim_psf_sigma_mm: float = 1.7
-    sim_threshold_ratio: float = 0.25
+    sim_threshold_ratio: float = 0.35
 
 
 class RevolabReplayRequest(BaseModel):
@@ -89,7 +115,10 @@ class RevolabReplayRequest(BaseModel):
     environment: str | None = None
     low_torque_cfg: str | None = None
     gui: bool = False
-    record_video: bool = True
+    record_video: bool = False
+    tactile_gui_vis: bool = False
+    gui_hold_s: float = 30.0
+    max_frames: int | None = None
 
 
 def create_app(
@@ -98,20 +127,19 @@ def create_app(
     recordings_dir: Path | None = None,
     probes_dir: Path | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="Revo3 Studio — Universal U21T Workbench", version="0.1.0")
+    app = FastAPI(title="Revo3 Studio — Universal U21T Workbench", version="0.2.0")
     hand_model = Revo3HandModel()
 
     default_dirs: list[Path] = []
     if data_dirs:
         default_dirs.extend(Path(d) for d in data_dirs)
     else:
-        # Auto-discover standard RevoLab real-robot directories if present, plus local recordings
         repo_root = REPO_ROOT
         for cand in (
             PACKAGE_ROOT / "recordings",
+            repo_root / "outputs/ctwm/diagnostics/real_deploy",
             repo_root / "paper/experimental_results/mechanism_analysis/sim2real_sysid_yjl",
             repo_root / "paper/experimental_results/mechanism_analysis/real_grasp_tracking/runs",
-            repo_root / "outputs/ctwm/diagnostics/real_deploy",
         ):
             if cand.exists():
                 default_dirs.append(cand)
@@ -131,11 +159,64 @@ def create_app(
     live_mgr = LiveRevo3Manager(hand_model, rec_dir)
     trial_cache: dict[str, LoadedTrial] = {}
     calib_results: dict[str, BijectionVerificationResult] = {}
+    demo_calib_results: dict[str, BijectionVerificationResult] = {}
+    live_calib_sessions: dict[str, dict[str, Any]] = {}
     replay_jobs: dict[str, dict[str, Any]] = {}
+
+    # Single-producer latest-frame-wins WebSocket fan-out (loop-safe, zero backpressure deadlock, zero duplicate polling)
+    ws_subs: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]] = set()
+    ws_task_holder: dict[str, asyncio.Task[None] | None] = {"task": None}
+
+    def _put_latest(q: asyncio.Queue[dict[str, Any]], item: dict[str, Any]) -> None:
+        if q.full():
+            try:
+                q.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        try:
+            q.put_nowait(item)
+        except asyncio.QueueFull:
+            pass
+
+    async def _broadcast_loop() -> None:
+        producer_loop = asyncio.get_running_loop()
+        try:
+            while ws_subs:
+                try:
+                    frame = await live_mgr.sample_frame()
+                except Exception as exc:
+                    frame = {
+                        "seq": live_mgr._frame_seq,
+                        "mode": live_mgr.mode,
+                        "error": f"采集异常: {exc}",
+                        "resources": live_mgr._read_system_resources(),
+                    }
+                for sub_loop, q in list(ws_subs):
+                    if sub_loop.is_closed():
+                        ws_subs.discard((sub_loop, q))
+                        continue
+                    if sub_loop is producer_loop:
+                        _put_latest(q, frame)
+                    else:
+                        try:
+                            sub_loop.call_soon_threadsafe(_put_latest, q, frame)
+                        except RuntimeError:
+                            ws_subs.discard((sub_loop, q))
+                if not ws_subs:
+                    break
+                await asyncio.sleep(1.0 / max(live_mgr.rate_hz, 5.0))
+        except asyncio.CancelledError:
+            return
 
     def _refresh_trials(force: bool = False) -> list[dict[str, Any]]:
         if force:
             trial_cache.clear()
+        # Re-check REPO_ROOT real_deploy directory dynamically in case user synced logs while server is running
+        if not data_dirs:
+            dyn_real = REPO_ROOT / "outputs/ctwm/diagnostics/real_deploy"
+            if dyn_real.exists() and dyn_real not in default_dirs:
+                default_dirs.append(dyn_real)
+
         paths = discover_jsonl_files(default_dirs, max_depth=3)
         summaries: list[dict[str, Any]] = []
         for p in paths:
@@ -159,6 +240,7 @@ def create_app(
                         "status": tr.status,
                         "task": tr.task,
                         "object": tr.object_name,
+                        "grasp_scale": (tr.init_health or {}).get("grasp_scale"),
                         "has_tactile": tr.touch_bits is not None or tr.touch_raw is not None,
                         "has_current": tr.current_ma is not None,
                         "has_paired_sim": tr.sim_paired_source is not None,
@@ -183,7 +265,7 @@ def create_app(
         probe_specs_path = probe_out_dir / "revo3_probe_specs.json"
         probe_specs = json.loads(probe_specs_path.read_text()) if probe_specs_path.exists() else {}
         return {
-            "version": "0.1.0",
+            "version": "0.2.0",
             "hardware": hand_model.export_metadata(),
             "data_dirs": [str(d) for d in default_dirs],
             "slices_dir": str(slice_out_dir),
@@ -194,7 +276,24 @@ def create_app(
     # ---------- Workspace 1: Live Console ----------
     @app.post("/api/live/mode")
     async def api_live_mode(req: ModeSwitchRequest):
-        return await live_mgr.switch_mode(req.mode, port=req.port, slave_id=req.slave_id)
+        return await live_mgr.switch_mode(
+            req.mode,
+            port=req.port,
+            slave_id=req.slave_id,
+            baudrate=req.baudrate,
+            backend=req.backend,
+        )
+
+    @app.post("/api/live/baseline/capture")
+    async def api_live_baseline_capture(frames: int = Query(20, ge=5, le=100)):
+        try:
+            return await live_mgr.capture_baseline(num_frames=frames)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/live/baseline/clear")
+    def api_live_baseline_clear():
+        return live_mgr.clear_baseline()
 
     @app.post("/api/live/record/start")
     def api_record_start(req: RecordStartRequest):
@@ -212,7 +311,11 @@ def create_app(
 
     @app.get("/api/live/thresholds")
     def api_get_thresholds():
-        return {"threshold_on": live_mgr.threshold_on, "threshold_off": live_mgr.threshold_off}
+        return {
+            "threshold_on": live_mgr.threshold_on,
+            "threshold_off": live_mgr.threshold_off,
+            "baseline_active": live_mgr.baseline_mean_115 is not None,
+        }
 
     @app.post("/api/live/thresholds")
     def api_set_thresholds(on: float = Query(120.0), off: float = Query(70.0)):
@@ -225,13 +328,31 @@ def create_app(
     @app.websocket("/ws/live")
     async def ws_live(websocket: WebSocket):
         await websocket.accept()
+        cur_loop = asyncio.get_running_loop()
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=1)
+        sub = (cur_loop, q)
+        ws_subs.add(sub)
+        task = ws_task_holder["task"]
+        if task is None or task.done():
+            ws_task_holder["task"] = asyncio.create_task(_broadcast_loop())
         try:
             while True:
-                frame = await live_mgr.sample_frame()
+                frame = await q.get()
                 await websocket.send_json(frame)
-                await asyncio.sleep(1.0 / max(live_mgr.rate_hz, 5.0))
         except WebSocketDisconnect:
-            return
+            pass
+        except Exception:
+            pass
+        finally:
+            ws_subs.discard(sub)
+            if not ws_subs:
+                t = ws_task_holder["task"]
+                if t is not None and not t.done():
+                    try:
+                        t.get_loop().call_soon_threadsafe(t.cancel)
+                    except RuntimeError:
+                        pass
+                ws_task_holder["task"] = None
 
     # ---------- Workspace 2: Replay & Fault Inspector ----------
     @app.get("/api/trials")
@@ -246,7 +367,6 @@ def create_app(
         if tr is None:
             raise HTTPException(status_code=404, detail=f"Unknown trial_id: {trial_id}")
 
-        # Downsample cleanly for responsive browser oscilloscopes if > max_points (e.g. 7510-frame 100Hz sysid)
         n = tr.num_frames
         stride = max(1, (n + max_points - 1) // max_points) if n > 0 else 1
         idx = np.arange(0, n, stride, dtype=np.int64)
@@ -295,6 +415,7 @@ def create_app(
             "sim_parity_summary": tr.sim_parity_summary,
             "has_sim_object": tr.sim_object is not None,
             "has_sim_video": tr.sim_video_path is not None,
+            "has_current": tr.current_ma is not None,
             "sim_object_meta": (
                 {
                     "shape": tr.sim_object["shape"],
@@ -416,9 +537,36 @@ def create_app(
         return FileResponse(str(tr.sim_video_path), media_type="video/mp4")
 
     # ---------- RevoLab Live PhysX Action Replay Bridge ----------
+    def _active_replay_job() -> dict[str, Any] | None:
+        for job in replay_jobs.values():
+            if job["proc"].poll() is None:
+                return job
+        return None
+
     @app.get("/api/revolab/status")
     def api_revolab_status():
-        return check_revolab_runtime(REPO_ROOT)
+        rt = check_revolab_runtime(REPO_ROOT)
+        active = _active_replay_job()
+        rt["active_job_id"] = active["job_id"] if active else None
+        return rt
+
+    @app.get("/api/revolab/jobs")
+    def api_list_revolab_jobs():
+        items = []
+        for jid, job in replay_jobs.items():
+            code = job["proc"].poll()
+            status = "running" if code is None else ("completed" if code == 0 else "failed")
+            items.append(
+                {
+                    "job_id": jid,
+                    "trial_id": job["trial_id"],
+                    "mode": job["mode"],
+                    "gui": job["gui"],
+                    "status": status,
+                    "returncode": code,
+                }
+            )
+        return {"jobs": items}
 
     @app.post("/api/revolab/replay")
     def api_revolab_replay(req: RevolabReplayRequest):
@@ -430,12 +578,19 @@ def create_app(
         if tr.num_frames == 0 or tr.source_format == "sysid_jsonl":
             raise HTTPException(status_code=400, detail="仅支持含有效策略帧的真机任务数据包进行 PhysX 物体交互复现")
 
+        running = _active_replay_job()
+        if running is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"已有 PhysX/Isaac Sim 复现任务运行中 (job_id={running['job_id']})，请先等待完成或点击停止后再启动新任务。",
+            )
+
         rt = check_revolab_runtime(REPO_ROOT)
         env_arg = str((REPO_ROOT / req.environment).resolve()) if req.environment else (
             str((REPO_ROOT / rt["default_environment"]).resolve()) if rt["default_environment"] else None
         )
         lt_arg = str((REPO_ROOT / req.low_torque_cfg).resolve()) if req.low_torque_cfg else None
-        out_dir = default_replay_output_dir(tr.path, req.mode)
+        out_dir = default_replay_output_dir(tr.path, req.mode, gui=req.gui)
         cmd = build_replay_command(
             tr.path,
             mode=req.mode,
@@ -443,6 +598,9 @@ def create_app(
             low_torque_cfg=lt_arg,
             gui=req.gui,
             record_video=req.record_video,
+            tactile_gui_vis=req.tactile_gui_vis,
+            gui_hold_s=req.gui_hold_s,
+            max_frames=req.max_frames,
             output_dir=out_dir,
         )
         cmd_str = " ".join(cmd)
@@ -455,8 +613,8 @@ def create_app(
             }
 
         job_id = uuid.uuid4().hex[:10]
-        log_path = out_dir / "bridge.log"
         out_dir.mkdir(parents=True, exist_ok=True)
+        log_path = out_dir / f"bridge_{job_id}.log"
         env = os.environ.copy()
         env["PYTHONPATH"] = str(PACKAGE_ROOT) + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         log_fh = log_path.open("w", encoding="utf-8")
@@ -493,8 +651,26 @@ def create_app(
             "status": status,
             "returncode": code,
             "trial_id": job["trial_id"],
+            "gui": job["gui"],
             "log_tail": tail,
         }
+
+    @app.post("/api/revolab/jobs/{job_id}/stop")
+    def api_stop_revolab_job(job_id: str):
+        job = replay_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Unknown replay job")
+        proc = job["proc"]
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=4.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        if not job["log_fh"].closed:
+            job["log_fh"].close()
+        _refresh_trials(force=True)
+        return {"job_id": job_id, "stopped": True, "returncode": proc.poll()}
 
     @app.post("/api/slices/export")
     def api_export_slice(req: SliceExportRequest):
@@ -530,21 +706,102 @@ def create_app(
         return {"slices": items[:50]}
 
     # ---------- Workspace 3: Tactile Calibration Lab ----------
+    @app.get("/api/calibration/status")
+    def api_calib_status():
+        return {
+            "real_calibrated_fingers": {f: r.passed for f, r in calib_results.items()},
+            "demo_fingers": {f: r.passed for f, r in demo_calib_results.items()},
+            "live_sessions": {
+                f: {
+                    "captured_ids": sorted(s["rows"].keys()),
+                    "captured_count": len(s["rows"]),
+                    "total_taxels": FINGER_TIP_COUNTS[f],
+                }
+                for f, s in live_calib_sessions.items()
+            },
+            "baseline_active": live_mgr.baseline_mean_115 is not None,
+        }
+
     @app.post("/api/calibration/bijection/solve")
     def api_solve_bijection(req: BijectionCalibRequest):
         if req.finger not in FINGERS:
             raise HTTPException(status_code=400, detail=f"Invalid finger: {req.finger}")
         try:
+            mat = np.asarray(req.response_matrix, dtype=np.float64)
             res = solve_and_verify_finger_bijection(
                 req.finger,
-                np.asarray(req.response_matrix, dtype=np.float64),
+                mat,
                 np.asarray(req.baseline_std, dtype=np.float64),
                 hand_model,
             )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         calib_results[req.finger] = res
-        return res.to_dict()
+        if res.passed:
+            live_mgr.apply_sensor_map(req.finger, res.sdk_channel_ids_1based)
+        return {
+            "source": "real_measurement",
+            "result": res.to_dict(),
+            "response_matrix_preview": np.round(mat, 1).tolist(),
+        }
+
+    @app.post("/api/calibration/live/capture_point")
+    async def api_calib_live_capture_point(req: LiveCapturePointRequest):
+        if req.finger not in FINGERS:
+            raise HTTPException(status_code=400, detail=f"Invalid finger: {req.finger}")
+        n_taxels = FINGER_TIP_COUNTS[req.finger]
+        if not 1 <= int(req.official_sensor_id) <= n_taxels:
+            raise HTTPException(status_code=400, detail=f"official_sensor_id must be in 1..{n_taxels}")
+        if not live_mgr._recent_raw_115:
+            await live_mgr.sample_frame()
+        try:
+            snap = live_mgr.get_recent_finger_peak(req.finger, window_frames=req.window_frames)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        sess = live_calib_sessions.setdefault(req.finger, {"rows": {}, "baseline_std": snap["baseline_std"]})
+        sess["rows"][int(req.official_sensor_id)] = snap["peak_vector"]
+        sess["baseline_std"] = snap["baseline_std"]
+        return {
+            "finger": req.finger,
+            "official_sensor_id": int(req.official_sensor_id),
+            "peak_max": snap["peak_max"],
+            "peak_channel_1based": snap["peak_channel_1based"],
+            "captured_count": len(sess["rows"]),
+            "total_taxels": n_taxels,
+            "captured_ids": sorted(sess["rows"].keys()),
+            "baseline_active": snap["baseline_active"],
+        }
+
+    @app.post("/api/calibration/live/reset")
+    def api_calib_live_reset(req: LiveCalibFingerRequest):
+        if req.finger not in FINGERS:
+            raise HTTPException(status_code=400, detail=f"Invalid finger: {req.finger}")
+        live_calib_sessions.pop(req.finger, None)
+        return {"finger": req.finger, "captured_count": 0}
+
+    @app.post("/api/calibration/live/solve")
+    def api_calib_live_solve(req: LiveCalibFingerRequest):
+        if req.finger not in FINGERS:
+            raise HTTPException(status_code=400, detail=f"Invalid finger: {req.finger}")
+        n_taxels = FINGER_TIP_COUNTS[req.finger]
+        sess = live_calib_sessions.get(req.finger)
+        if not sess or len(sess["rows"]) < n_taxels:
+            missing = [i for i in range(1, n_taxels + 1) if not sess or i not in sess["rows"]]
+            raise HTTPException(
+                status_code=400,
+                detail=f"{req.finger} 尚未采满全部 {n_taxels} 个点位，缺少官方 ID: {missing[:10]}{'...' if len(missing) > 10 else ''}",
+            )
+        mat = np.asarray([sess["rows"][i] for i in range(1, n_taxels + 1)], dtype=np.float64)
+        b_std = np.asarray(sess["baseline_std"], dtype=np.float64)
+        res = solve_and_verify_finger_bijection(req.finger, mat, b_std, hand_model)
+        calib_results[req.finger] = res
+        if res.passed:
+            live_mgr.apply_sensor_map(req.finger, res.sdk_channel_ids_1based)
+        return {
+            "source": "real_live_capture",
+            "result": res.to_dict(),
+            "response_matrix_preview": np.round(mat, 1).tolist(),
+        }
 
     @app.post("/api/calibration/bijection/simulate")
     def api_simulate_bijection(req: MockBijectionRequest):
@@ -559,8 +816,9 @@ def create_app(
             seed=req.seed,
         )
         res = solve_and_verify_finger_bijection(req.finger, R_sdk, b_std, hand_model)
-        calib_results[req.finger] = res
+        demo_calib_results[req.finger] = res
         return {
+            "source": "synthetic_demo",
             "result": res.to_dict(),
             "ground_truth_perm_1based": true_perm,
             "injected_swap": list(swap) if swap else None,
@@ -568,22 +826,93 @@ def create_app(
         }
 
     @app.get("/api/calibration/sensor_map.yaml", response_class=PlainTextResponse)
-    def api_download_sensor_map():
-        if not calib_results:
-            raise HTTPException(status_code=400, detail="Run bijection calibration for at least one finger first.")
-        return export_sensor_map_yaml(calib_results)
+    def api_download_sensor_map(allow_demo: bool = Query(False)):
+        if calib_results:
+            return export_sensor_map_yaml(calib_results)
+        if allow_demo and demo_calib_results:
+            yaml_txt = export_sensor_map_yaml(demo_calib_results).replace("verified: true", "verified: false")
+            return (
+                "# WARNING: SYNTHETIC DEMO CALIBRATION ONLY — DO NOT DEPLOY TO REAL HARDWARE!\n"
+                "# Complete real probe press calibration via /api/calibration/bijection/solve first.\n"
+                + yaml_txt
+            )
+        raise HTTPException(
+            status_code=400,
+            detail="尚未完成真实硬件触觉双射标定（仅运行过算法演示）。请通过真机采集或导入实测矩阵求解后再导出真机 sensor_map.yaml；如需导出演示样例可加 ?allow_demo=true。",
+        )
+
+    @app.post("/api/calibration/thresholds/solve")
+    def api_solve_thresholds(req: ThresholdSolveRequest):
+        try:
+            return solve_current_referenced_thresholds(
+                np.asarray(req.unloaded_adc, dtype=np.float64),
+                np.asarray(req.loaded_adc, dtype=np.float64),
+                np.asarray(req.motor_current_ma, dtype=np.float64),
+                contact_current_delta_ma=req.contact_current_delta_ma,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/calibration/thresholds/from_trial")
+    def api_solve_thresholds_from_trial(req: ThresholdFromTrialRequest):
+        if req.trial_id not in trial_cache:
+            _refresh_trials()
+        tr = trial_cache.get(req.trial_id)
+        if tr is None:
+            raise HTTPException(status_code=404, detail="Trial not found")
+        if tr.touch_raw is None or tr.current_ma is None or tr.num_frames < 10:
+            raise HTTPException(
+                status_code=400,
+                detail="该试验记录缺少原始 ADC 触觉或 21 维电机电流，无法执行电流参考阈值标定。",
+            )
+        unloaded_mask = tr.t_s <= max(0.25, float(req.unloaded_seconds))
+        if int(unloaded_mask.sum()) < 5:
+            unloaded_mask = np.zeros(tr.num_frames, dtype=bool)
+            unloaded_mask[: min(10, tr.num_frames // 5)] = True
+        unloaded_adc = tr.touch_raw[unloaded_mask]
+        peak_cur_ma = np.abs(tr.current_ma).max(axis=1)
+        try:
+            solved = solve_current_referenced_thresholds(
+                unloaded_adc,
+                tr.touch_raw,
+                peak_cur_ma,
+                contact_current_delta_ma=req.contact_current_delta_ma,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+        splits = [0, 31, 52, 73, 94, 115]
+        per_finger_summary = {}
+        th_on = np.asarray(solved["threshold_on"], dtype=np.float64)
+        th_off = np.asarray(solved["threshold_off"], dtype=np.float64)
+        b_std = np.asarray(solved["baseline_std"], dtype=np.float64)
+        for idx, finger in enumerate(FINGERS):
+            s0, s1 = splits[idx], splits[idx + 1]
+            per_finger_summary[finger] = {
+                "median_on": round(float(np.median(th_on[s0:s1])), 1),
+                "median_off": round(float(np.median(th_off[s0:s1])), 1),
+                "median_noise_std": round(float(np.median(b_std[s0:s1])), 2),
+            }
+        return {
+            "trial_id": tr.trial_id,
+            "trial_title": tr.title,
+            "per_finger": per_finger_summary,
+            **solved,
+        }
 
     @app.post("/api/calibration/parity/demo")
     def api_parity_demo(req: ParityCheckRequest):
-        """Demonstrate how simulation clearance/PSF inflation vs calibrated PSF changes parity metrics."""
+        """Synthetic offline sensitivity demo: over-dilated radius vs Gaussian PSF on selected real bits."""
         if req.trial_id not in trial_cache:
             _refresh_trials()
         tr = trial_cache.get(req.trial_id)
         if tr is None or tr.touch_bits is None:
             raise HTTPException(status_code=400, detail="Selected trial has no binary tactile data")
         br = tr.touch_bits
-        # Construct an illustrative inflated sim mask (mimicking current clearance/geodesic dilation)
-        # vs calibrated PSF mask on the real trial's contact support so user sees exact 4-metric behavior
+        dil_r = float(req.inflated_radius_mm)
+        if req.sim_clearance_mm is not None:
+            dil_r = max(3.5, float(req.sim_clearance_mm) * 8.0)
+
         splits = [0, 31, 52, 73, 94, 115]
         sim_inflated = np.zeros_like(br)
         sim_calibrated = np.zeros_like(br)
@@ -591,14 +920,12 @@ def create_app(
             s0, s1 = splits[idx], splits[idx + 1]
             D = hand_model.fingers[finger].dist_matrix_mm
             fb = (br[:, s0:s1] > 0.5).astype(np.float64)
-            # Current inflated radius (~8mm geodesic + 1mm clearance proxy)
-            dil_r = max(3.5, req.sim_clearance_mm * 5.0)
             sim_inflated[:, s0:s1] = ((fb @ (D <= dil_r).astype(np.float64)) > 0.5).astype(np.float32)
-            # Calibrated PSF kernel
             K = np.exp(-0.5 * (D / max(req.sim_psf_sigma_mm, 0.5)) ** 2)
             sim_calibrated[:, s0:s1] = ((fb @ K) >= req.sim_threshold_ratio).astype(np.float32)
         return {
-            "note": "Synthetic sensitivity demo comparing over-dilated vs PSF-calibrated binary spread on selected trial; replace with true fixed-cylinder paired sim trace for final sign-off.",
+            "note": "合成敏感度试算（非真机二次修正，也非配对 PhysX 仿真）：基于所选真机二值支撑对比硬膨胀与高斯 PSF 核；最终签收请用固定圆柱配对仿真轨迹。",
+            "inflated_radius_mm": round(dil_r, 2),
             "inflated_proxy": evaluate_binary_tactile_parity(br, sim_inflated, hand_model),
             "psf_calibrated_proxy": evaluate_binary_tactile_parity(br, sim_calibrated, hand_model),
         }

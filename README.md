@@ -2,24 +2,26 @@
 
 Standalone, zero-build, project-agnostic monitoring and diagnostic platform for **BrainCo Revo3 U21T** (21-DoF right hand, 11 tactile modules / 446 channels, 115 registered fingertip taxels).
 
-Zero dependency on Isaac Lab, PyTorch, ROS, or Node.js — copy the `revo3_studio/` directory to any Linux workstation or robot host and launch in one command.
+Zero dependency on Isaac Lab, PyTorch, ROS, or Node.js — clone this repository on any Linux workstation or robot host and launch in one command (optional GPU PhysX / Isaac Sim replay is enabled automatically when `RevoLab` is present at `~/RevoLab` or `REVOLAB_ROOT`).
+
+- **中文使用与触觉标定实战指南**：[`docs/USER_GUIDE_ZH.md`](docs/USER_GUIDE_ZH.md)
 
 ## 1. Quick Start (1-Minute Deployment)
 
 ```bash
 # On workstation or robot host (Python >= 3.10)
-pip install -e ./revo3_studio
+pip install -e .
 
 # Optional: real hardware SDK (on robot station)
-pip install -e "./revo3_studio[hardware]"
+pip install -e ".[hardware]"
 
 # Launch (auto-discovers local recordings & RevoLab real-robot logs if present)
 revo3-studio --host 0.0.0.0 --port 8765
 # Or without installing:
-PYTHONPATH=./revo3_studio python -m revo3_studio --host 127.0.0.1 --port 8765
+PYTHONPATH=. python -m revo3_studio --host 127.0.0.1 --port 8765
 ```
 
-Add any external project's log directory with `--data-dir /path/to/logs` (repeatable).
+Add any external project's log directory with `--data-dir /path/to/logs` (repeatable), or point to a custom RevoLab checkout via `REVOLAB_ROOT=/path/to/RevoLab`.
 
 ## 2. Three Integrated Workspaces
 

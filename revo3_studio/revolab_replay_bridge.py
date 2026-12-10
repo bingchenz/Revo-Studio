@@ -24,12 +24,14 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from .hardware_spec import PACKAGE_ROOT
+
 
 def resolve_revolab_root() -> Path:
     env_root = os.environ.get("REVOLAB_ROOT")
@@ -133,17 +135,32 @@ def check_revolab_runtime(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     }
 
 
-def parse_trial_replay_spec(trial_path: Path) -> dict[str, Any]:
+def _extract_frame_touch_bits(frame: dict[str, Any]) -> list[float]:
+    mi = frame.get("model_inputs")
+    if isinstance(mi, dict) and isinstance(mi.get("student_tactile_frame"), list):
+        vec = mi["student_tactile_frame"]
+        if len(vec) == 115:
+            return [float(x) for x in vec]
+    bits = frame.get("touch_bits_115")
+    if isinstance(bits, list) and len(bits) == 115:
+        return [float(x) for x in bits]
+    return [0.0] * 115
+
+
+def parse_trial_replay_spec(trial_path: Path, max_frames: int | None = None) -> dict[str, Any]:
     """Extract replayable targets, measured joints, touch bits, and object spec from a real JSONL log."""
     rows = [json.loads(line) for line in trial_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     header = next((r for r in rows if r.get("record_type") == "header"), {})
     frames = [r for r in rows if r.get("record_type") == "frame"]
     if not frames:
         raise ValueError(f"{trial_path.name} 不包含任何有效策略帧（0 frames），无法执行仿真复现。")
+    if max_frames is not None and max_frames > 0:
+        frames = frames[: int(max_frames)]
 
     run_cfg = header.get("runtime_config") or {}
+    trial_meta = header.get("trial") or {}
     grasp = run_cfg.get("grasp") or {}
-    obj_name = str(grasp.get("object") or run_cfg.get("object") or "cylinder").lower()
+    obj_name = str(grasp.get("object") or run_cfg.get("object") or trial_meta.get("object") or "cylinder").lower()
     if obj_name not in COHORT_NAMES:
         obj_name = "cylinder"
     scale_val = float(grasp.get("scale", 1.0))
@@ -151,19 +168,20 @@ def parse_trial_replay_spec(trial_path: Path) -> dict[str, Any]:
 
     q_real = np.asarray([f["measured_policy_pos_rad"] for f in frames], dtype=np.float32)
     u_real = np.asarray([f["policy_target_rad"] for f in frames], dtype=np.float32)
-    touch_bits = np.asarray(
-        [f.get("model_inputs", {}).get("student_tactile_frame", [0.0] * 115) for f in frames],
-        dtype=np.float32,
-    )
-    cmd = np.asarray(
-        [
-            float(f["model_inputs"]["command_rad_s"][0])
-            if isinstance(f.get("model_inputs", {}).get("command_rad_s"), list)
-            else float(f.get("model_inputs", {}).get("command_rad_s", 0.0))
-            for f in frames
-        ],
-        dtype=np.float32,
-    )
+    touch_bits = np.asarray([_extract_frame_touch_bits(f) for f in frames], dtype=np.float32)
+
+    cmd_vals: list[float] = []
+    for f in frames:
+        diag = f.get("diagnostics") or {}
+        mi = f.get("model_inputs") or {}
+        raw_c = diag.get("command_rad_s")
+        if raw_c is None:
+            raw_c = mi.get("command_rad_s", 0.0)
+        if isinstance(raw_c, list):
+            cmd_vals.append(float(raw_c[0]) if raw_c else 0.0)
+        else:
+            cmd_vals.append(float(raw_c))
+    cmd = np.asarray(cmd_vals, dtype=np.float32)
     return {
         "trial_path": str(trial_path.resolve()),
         "trial_stem": trial_path.stem,
@@ -180,9 +198,10 @@ def parse_trial_replay_spec(trial_path: Path) -> dict[str, Any]:
     }
 
 
-def default_replay_output_dir(trial_path: Path, mode: str) -> Path:
-    """Standard sibling output directory auto-discovered by Revo3 Studio."""
-    return trial_path.parent / "real2sim_replay" / f"{trial_path.stem}_{mode}"
+def default_replay_output_dir(trial_path: Path, mode: str, *, gui: bool = False) -> Path:
+    """Standard sibling output directory auto-discovered by Revo3 Studio (isolates GUI vs headless)."""
+    suffix = f"{mode}_gui" if gui else mode
+    return trial_path.parent / "real2sim_replay" / f"{trial_path.stem}_{suffix}"
 
 
 def build_replay_command(
@@ -194,11 +213,14 @@ def build_replay_command(
     low_torque_cfg: str | None = None,
     gui: bool = False,
     record_video: bool = False,
+    tactile_gui_vis: bool = False,
+    gui_hold_s: float = 30.0,
+    max_frames: int | None = None,
     num_envs: int | None = None,
     output_dir: Path | None = None,
 ) -> list[str]:
     """Build the reproducible CLI command for running RevoLab PhysX replay."""
-    out = output_dir or default_replay_output_dir(trial_path, mode)
+    out = output_dir or default_replay_output_dir(trial_path, mode, gui=gui)
     cmd = [
         sys.executable,
         "-m",
@@ -218,8 +240,13 @@ def build_replay_command(
         cmd.extend(["--low-torque-cfg", low_torque_cfg])
     if num_envs is not None:
         cmd.extend(["--num-envs", str(num_envs)])
+    if max_frames is not None and max_frames > 0:
+        cmd.extend(["--max-frames", str(int(max_frames))])
     if gui:
         cmd.append("--gui")
+        cmd.extend(["--gui-hold-s", str(float(gui_hold_s))])
+        if tactile_gui_vis:
+            cmd.append("--tactile-gui-vis")
     if record_video:
         cmd.append("--record-video")
     return cmd
@@ -246,6 +273,102 @@ def _load_low_torque_profile(cfg_path: Path) -> dict[str, Any]:
     return dict(merged.get("low_torque_sysid") or {})
 
 
+def _patch_tactile_vis_passive_sensors() -> None:
+    """Prevent TactileVizWrapper from touching passive phase contact sensors patched by @session_sensor_cache.
+
+    RevoLab's evaluation_sensor_cache replaces passive phase contact sensors'
+    ``_update_outdated_buffers`` with a sentinel that raises RuntimeError when ``.data``
+    is accessed. ``TactileVizWrapper._discover_force_sensors`` inspects ``sensor.data``
+    before checking the sensor name prefix, causing ``--record-video`` to crash.
+    """
+    try:
+        import tactile_vis  # type: ignore
+    except Exception:
+        return
+
+    cls = getattr(tactile_vis, "TactileVizWrapper", None)
+    if cls is None or getattr(cls, "_revo3_studio_patched", False):
+        return
+
+    finger_order = getattr(tactile_vis, "_FINGER_ORDER", ("thumb", "index", "middle", "ring", "little"))
+
+    def _safe_discover_force_sensors(self) -> list[tuple[str, object]]:
+        scene = getattr(self._root_env(), "scene", None)
+        sensors = getattr(scene, "sensors", None)
+        if sensors is None:
+            return []
+        found = {}
+        for name, sensor in sensors.items():
+            # Filter by force-sensor naming BEFORE touching .data so passive phase sensors are skipped.
+            if not (name.startswith("contact_sensor_") or name.endswith("_tactile_force")):
+                continue
+            try:
+                data = getattr(sensor, "data", None)
+            except RuntimeError:
+                continue
+            if data is None:
+                continue
+            has_force = (
+                getattr(data, "net_forces_w", None) is not None
+                or getattr(data, "force_matrix_w", None) is not None
+            )
+            if has_force:
+                found[name] = sensor
+
+        def sort_key(name: str) -> tuple[int, str]:
+            if name.startswith("contact_sensor_"):
+                try:
+                    return (int(name.rsplit("_", 1)[-1]), name)
+                except ValueError:
+                    return (len(finger_order), name)
+            for idx, finger in enumerate(finger_order):
+                if name.startswith(finger):
+                    return (idx, name)
+            return (len(finger_order), name)
+
+        return [(name, found[name]) for name in sorted(found, key=sort_key)]
+
+    cls._discover_force_sensors = _safe_discover_force_sensors
+    cls._revo3_studio_patched = True
+
+
+def _patch_scene_capture_warmup() -> None:
+    """Allow RTX headless capture to warm up on initial frames instead of failing on max_attempts=1."""
+    try:
+        from BrainCo_DexHand.algo.hora.analysis import omega_axis_arrows  # type: ignore
+    except Exception:
+        return
+    orig = getattr(omega_axis_arrows, "write_scene_png", None)
+    if orig is None or getattr(orig, "_revo3_studio_patched", False):
+        return
+    warmed = {"ok": False}
+
+    def _warm_write_scene_png(sim_env: Any, path: str | Path, *, max_attempts: int = 40):
+        attempts = max(int(max_attempts), 3 if warmed["ok"] else 25)
+        res = orig(sim_env, path, max_attempts=attempts)
+        if res is not None:
+            warmed["ok"] = True
+        return res
+
+    _warm_write_scene_png._revo3_studio_patched = True  # type: ignore[attr-defined]
+    omega_axis_arrows.write_scene_png = _warm_write_scene_png
+
+
+def _pick_rendered_video(session_out: Path) -> Path | None:
+    """Select the cleanest Isaac Sim MP4 video (preferring scene.mp4 over stacked combined.mp4)."""
+    mp4s = sorted(session_out.rglob("*.mp4"))
+    if not mp4s:
+        return None
+    for preferred in ("scene.mp4", "combined.mp4"):
+        for p in mp4s:
+            if p.name == preferred and p.stat().st_size > 0:
+                return p
+    for p in mp4s:
+        if p.stat().st_size > 0:
+            return p
+    return None
+
+
 def run_revolab_replay(
     trial_path: Path,
     *,
@@ -255,6 +378,9 @@ def run_revolab_replay(
     low_torque_cfg: Path | None = None,
     gui: bool = False,
     record_video: bool = False,
+    tactile_gui_vis: bool = False,
+    gui_hold_s: float = 30.0,
+    max_frames: int | None = None,
     num_envs: int | None = None,
     hold_steps: int = 60,
     output_dir: Path | None = None,
@@ -264,7 +390,7 @@ def run_revolab_replay(
     if mode not in ("target", "kinematic", "ensemble"):
         raise ValueError(f"Unsupported replay mode: {mode}")
 
-    spec = parse_trial_replay_spec(trial_path)
+    spec = parse_trial_replay_spec(trial_path, max_frames=max_frames)
     rt = check_revolab_runtime(REPO_ROOT)
     env_path = environment or (REPO_ROOT / rt["default_environment"] if rt["default_environment"] else None)
     ckpt_path = checkpoint or (REPO_ROOT / rt["default_checkpoint"] if rt["default_checkpoint"] else None)
@@ -273,19 +399,24 @@ def run_revolab_replay(
     if ckpt_path is None or not ckpt_path.exists():
         raise FileNotFoundError(f"未找到 RevoLab checkpoint: {ckpt_path}")
 
-    out_dir = (output_dir or default_replay_output_dir(trial_path, mode)).resolve()
-    n_envs = num_envs or (1 if gui else (27 if mode == "ensemble" else 9))
+    out_dir = (output_dir or default_replay_output_dir(trial_path, mode, gui=gui)).resolve()
+    # Always spawn >=9 envs on rotate_mixed_tactile so every (geometry x scale) cell exists in both GUI & headless.
+    n_envs = num_envs or (27 if mode == "ensemble" else 9)
     total_steps = hold_steps + spec["num_frames"]
+    record_hz = 5
 
     plan = {
         "trial": spec["trial_path"],
         "mode": mode,
         "gui": gui,
         "record_video": record_video,
+        "tactile_gui_vis": tactile_gui_vis,
+        "gui_hold_s": gui_hold_s,
         "num_envs": n_envs,
         "hold_steps": hold_steps,
         "replay_frames": spec["num_frames"],
         "total_steps": total_steps,
+        "record_hz": record_hz,
         "object": spec["object_name"],
         "scale": spec["scale_val"],
         "environment": str(env_path),
@@ -302,6 +433,9 @@ def run_revolab_replay(
                 low_torque_cfg=str(low_torque_cfg) if low_torque_cfg else None,
                 gui=gui,
                 record_video=record_video,
+                tactile_gui_vis=tactile_gui_vis,
+                gui_hold_s=gui_hold_s,
+                max_frames=max_frames,
                 num_envs=n_envs,
                 output_dir=out_dir,
             )
@@ -313,6 +447,11 @@ def run_revolab_replay(
     if not rt["cuda_ok"]:
         raise RuntimeError(rt["diagnosis_zh"])
 
+    # Enable RevoLab's CUDA FrameGraph + fused surface tactile backend in ALL modes (including GUI & video),
+    # matching headless session_eval performance instead of falling back to slow eager Python surface loops.
+    os.environ.setdefault("REVO3_TACTILE_SURFACE_FRAME_GRAPH", "1")
+    os.environ.setdefault("REVO3_TACTILE_SURFACE_FUSED_FORCE", "1")
+
     # Clean previous replay run directory so session_cli's non-overwrite guard succeeds cleanly
     session_out = out_dir / "session_raw"
     if session_out.exists():
@@ -320,7 +459,7 @@ def run_revolab_replay(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # Wire RevoLab into sys.path strictly inside this bridge process
-    for p in (REPO_ROOT / "scripts/hora", REPO_ROOT / "source/BrainCo_DexHand", REPO_ROOT):
+    for p in (REPO_ROOT / "scripts/rsl_rl", REPO_ROOT / "scripts/hora", REPO_ROOT / "source/BrainCo_DexHand", REPO_ROOT):
         ps = str(p)
         if ps not in sys.path:
             sys.path.insert(0, ps)
@@ -330,6 +469,9 @@ def run_revolab_replay(
     from BrainCo_DexHand.benchmark import session_runtime
     from BrainCo_DexHand.algo.hora.ctwm.collection import TransitionCapture
 
+    _patch_tactile_vis_passive_sensors()
+    _patch_scene_capture_warmup()
+
     low_torque_profile = _load_low_torque_profile(low_torque_cfg) if low_torque_cfg else None
     native_run = session_runtime.run_session
 
@@ -338,18 +480,57 @@ def run_revolab_replay(
             raw.cfg.low_torque_sysid = low_torque_profile
             raw._low_torque_sysid = None
 
-        # Force matched object cohort & scale if mixed environment
-        cohort_idx = COHORT_NAMES.index(spec["object_name"]) if spec["object_name"] in COHORT_NAMES else 0
+        # Match exact geometry cohort & scale BEFORE native_run initializes camera / media / tactile view
+        cohort_specs = getattr(raw, "_cohort_specs", None)
+        if cohort_specs:
+            cohort_names = [s.name for s in cohort_specs]
+            cohort_idx = cohort_names.index(spec["object_name"]) if spec["object_name"] in cohort_names else 0
+        else:
+            cohort_idx = COHORT_NAMES.index(spec["object_name"]) if spec["object_name"] in COHORT_NAMES else 0
+
+        if hasattr(raw, "object_cohort_ids") and hasattr(raw, "object_size_scale_ids"):
+            mask = (
+                (raw.object_cohort_ids.to(raw.device) == cohort_idx)
+                & (raw.object_size_scale_ids.to(raw.device) == spec["scale_id"])
+            )
+            matched_ids = mask.nonzero().flatten().tolist()
+            if not matched_ids:
+                mask_geom = raw.object_cohort_ids.to(raw.device) == cohort_idx
+                matched_ids = mask_geom.nonzero().flatten().tolist()
+        else:
+            matched_ids = list(range(raw.num_envs))
+        matched_ids = matched_ids or [0]
+        focus_env = int(matched_ids[0])
+
+        # Direct Isaac Sim viewport camera, RGB capture, tactile view, and contact timeline to matched env
+        request["tactile_gui_env_index"] = focus_env
+        request["timeline_env_index"] = focus_env
+        if hasattr(raw, "cfg"):
+            raw.cfg.tactile_vis_env_index = focus_env
+            if getattr(raw.cfg, "viewer", None) is not None:
+                raw.cfg.viewer.env_index = focus_env
+            # Match render cadence to control rate (1 render per 20 Hz step instead of 6x sub-step renders in GUI)
+            if (gui or record_video) and getattr(raw.cfg, "sim", None) is not None and getattr(raw.cfg, "decimation", None):
+                raw.cfg.sim.render_interval = int(raw.cfg.decimation)
+        print(
+            f"[revo3_studio_bridge] object={spec['object_name']} scale={spec['scale_val']} "
+            f"matched_envs={matched_ids} focus_env={focus_env}",
+            flush=True,
+        )
+
+        # Force deterministic grasp hold target if compatible with library shape
         if hasattr(raw, "_cohort_libraries") and cohort_idx < len(raw._cohort_libraries):
             lib = raw._cohort_libraries[cohort_idx]
-            if spec["hold_target_rad"] is not None:
+            if (
+                spec["hold_target_rad"] is not None
+                and getattr(lib, "hold_targets", None) is not None
+                and spec["scale_id"] < lib.hold_targets.shape[0]
+            ):
                 hold_t = torch.tensor(spec["hold_target_rad"], device=raw.device, dtype=lib.hold_targets.dtype)
-                lib.hold_targets[spec["scale_id"], 0].copy_(hold_t)
-                if spec["hold_q_rad"] is not None and hasattr(lib, "hold_q"):
-                    lib.hold_q[spec["scale_id"], 0].copy_(
-                        torch.tensor(spec["hold_q_rad"], device=raw.device, dtype=lib.hold_q.dtype)
-                    )
-            lib.counts.fill_(1)
+                if hold_t.shape == lib.hold_targets[spec["scale_id"], 0].shape:
+                    lib.hold_targets[spec["scale_id"], 0].copy_(hold_t)
+            if getattr(lib, "counts", None) is not None:
+                lib.counts.fill_(1)
 
         targets_t = torch.tensor(spec["u_real"], device=raw.device, dtype=torch.float32)
         q_real_t = torch.tensor(spec["q_real"], device=raw.device, dtype=torch.float32)
@@ -365,31 +546,22 @@ def run_revolab_replay(
         rec_b_center: list[np.ndarray] = []
         rec_b_tilt: list[np.ndarray] = []
         step_counter = {"k": 0}
-        matched_ids_holder: dict[str, list[int]] = {}
 
         def replay_act(obs, public):
             k = step_counter["k"]
             step_counter["k"] += 1
+            if k > 0 and (k % 25 == 0 or k == total_steps):
+                print(f"[revo3_studio_bridge] step {k}/{total_steps}", flush=True)
             current = raw.cur_targets[:, raw.actuated_dof_indices]
-            if k == 0:
-                if hasattr(raw, "object_cohort_ids"):
-                    mask = (raw.object_cohort_ids == cohort_idx) & (raw.object_size_scale_ids == spec["scale_id"])
-                    ids = mask.nonzero().flatten().tolist()
-                else:
-                    ids = list(range(raw.num_envs))
-                matched_ids_holder["ids"] = ids or list(range(raw.num_envs))
+            if k == 0 and mode == "ensemble" and len(matched_ids) > 1:
+                rng = np.random.default_rng(42)
+                obj_state = raw.object.data.root_state_w.clone()
+                for idx_e in matched_ids[1:]:
+                    obj_state[idx_e, 0] += float(rng.uniform(-0.003, 0.003))
+                    obj_state[idx_e, 1] += float(rng.uniform(-0.003, 0.003))
+                    obj_state[idx_e, 2] += float(rng.uniform(-0.002, 0.002))
+                raw.object.write_root_state_to_sim(obj_state)
 
-                # For ensemble mode, add small deterministic object position perturbations across matched envs
-                if mode == "ensemble" and len(matched_ids_holder["ids"]) > 1:
-                    rng = np.random.default_rng(42)
-                    obj_state = raw.object.data.root_state_w.clone()
-                    for idx_e in matched_ids_holder["ids"][1:]:
-                        obj_state[idx_e, 0] += float(rng.uniform(-0.003, 0.003))
-                        obj_state[idx_e, 1] += float(rng.uniform(-0.003, 0.003))
-                        obj_state[idx_e, 2] += float(rng.uniform(-0.002, 0.002))
-                    raw.object.write_root_state_to_sim(obj_state)
-
-            # Record post-apply aligned state (offset +1 so rec[hold_steps + f] reflects applying target[f-1] / exact 0-frame lag)
             if k >= hold_steps:
                 rec_q.append(raw.hand.data.joint_pos[:, raw.actuated_dof_indices].detach().cpu().numpy().copy())
                 rec_u.append(current.detach().cpu().numpy().copy())
@@ -412,20 +584,17 @@ def run_revolab_replay(
 
             f_idx = min(k - hold_steps, len(targets_t) - 1)
             out = act_orig(obs, public)
-            ids = matched_ids_holder["ids"]
             if mode == "kinematic":
-                # Directly enforce real measured joint angles on matched envs
-                q_des = q_real_t[f_idx].unsqueeze(0).expand(len(ids), -1)
+                q_des = q_real_t[f_idx].unsqueeze(0).expand(len(matched_ids), -1)
                 raw.hand.write_joint_position_to_sim(
                     q_des,
                     joint_ids=raw.actuated_dof_indices,
-                    env_ids=torch.tensor(ids, device=raw.device, dtype=torch.long),
+                    env_ids=torch.tensor(matched_ids, device=raw.device, dtype=torch.long),
                 )
-                out[ids] = ((q_des - current[ids]) / raw.cfg.action_scale).clamp(-1.0, 1.0)
+                out[matched_ids] = ((q_des - current[matched_ids]) / raw.cfg.action_scale).clamp(-1.0, 1.0)
             else:
-                # Open-loop exact real policy_target_rad replay
-                u_des = targets_t[f_idx].unsqueeze(0).expand(len(ids), -1)
-                out[ids] = ((u_des - current[ids]) / raw.cfg.action_scale).clamp(-1.0, 1.0)
+                u_des = targets_t[f_idx].unsqueeze(0).expand(len(matched_ids), -1)
+                out[matched_ids] = ((u_des - current[matched_ids]) / raw.cfg.action_scale).clamp(-1.0, 1.0)
             return out
 
         policy.act = replay_act
@@ -434,7 +603,7 @@ def run_revolab_replay(
         finally:
             capture.close()
 
-        # Stack arrays & align 0-frame offset (when k == hold_steps + f, u recorded before step is prev target -> shift by 1 if len > 1)
+        # Stack arrays & align 0-frame offset
         q_arr = np.asarray(rec_q, dtype=np.float32)  # (T, E, 21)
         u_arr = np.asarray(rec_u, dtype=np.float32)
         b_arr = np.asarray(rec_bits, dtype=np.float32)
@@ -442,7 +611,6 @@ def run_revolab_replay(
         spd_arr = np.asarray(rec_speed, dtype=np.float32)
         palm_arr = np.asarray(rec_palm, dtype=bool)
 
-        # Shift by +1 frame so index f matches the post-step result of issuing target[f]
         if q_arr.shape[0] > 1:
             q_arr = np.concatenate([q_arr[1:], q_arr[-1:]], axis=0)
             u_arr = np.concatenate([u_arr[1:], u_arr[-1:]], axis=0)
@@ -452,12 +620,10 @@ def run_revolab_replay(
             palm_arr = np.concatenate([palm_arr[1:], palm_arr[-1:]], axis=0)
 
         T = min(spec["num_frames"], q_arr.shape[0])
-        ids = matched_ids_holder.get("ids") or [0]
-        # Pick best matching env (minimizes joint error - 10 * tactile IoU)
-        best_env = ids[0]
+        best_env = matched_ids[0]
         best_score = float("inf")
         rb = spec["touch_bits"][:T] > 0.5
-        for e in ids:
+        for e in matched_ids:
             q_err = float(np.rad2deg(np.abs(q_arr[:T, e] - spec["q_real"][:T])).mean())
             sb = b_arr[:T, e] > 0.5
             inter = float(np.logical_and(rb, sb).sum())
@@ -468,7 +634,6 @@ def run_revolab_replay(
                 best_score = score
                 best_env = e
 
-        # Extract nominal object dims
         radius_mm, height_mm = 30.0 * spec["scale_val"], 60.0 * spec["scale_val"]
         if hasattr(raw, "_analytic_sdf_env_dimensions"):
             r_t, h_t = raw._analytic_sdf_env_dimensions()
@@ -489,28 +654,48 @@ def run_revolab_replay(
             world_z_in_hand=(rec_b_tilt[0][best_env] if rec_b_tilt else np.array([0.9063, 0.0, 0.4226], dtype=np.float32)),
         )
 
-        # Look for any rendered MP4 video produced by play.py --record-video
         video_rel = None
-        for mp4 in sorted(session_out.rglob("*.mp4")):
+        picked = _pick_rendered_video(session_out)
+        if picked is not None:
             dst = out_dir / "replay_video.mp4"
-            shutil.copy2(mp4, dst)
+            shutil.copy2(picked, dst)
             video_rel = dst.name
-            break
 
         meta = {
             "schema": "revo3_studio_real2sim_v1",
             "mode": mode,
+            "gui": bool(gui),
             "trial_stem": spec["trial_stem"],
             "environment": str(env_path),
             "low_torque_cfg": str(low_torque_cfg) if low_torque_cfg else None,
             "best_env_id": int(best_env),
-            "candidate_envs": len(ids),
+            "candidate_envs": len(matched_ids),
             "object_shape": spec["object_name"],
             "object_radius_mm": round(radius_mm, 2),
             "object_height_mm": round(height_mm, 2),
             "video_file": video_rel,
         }
         (out_dir / "replay_meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"[revo3_studio_bridge] saved {npz_path} (video={video_rel})", flush=True)
+
+        # Keep Isaac Sim GUI viewport open for interactive camera inspection after replay finishes
+        if gui and gui_hold_s > 0.0 and hasattr(raw, "sim"):
+            print(f"[revo3_studio_bridge] GUI replay finished; holding viewport for up to {gui_hold_s:.0f}s (close window to exit)...", flush=True)
+            t_hold = time.monotonic()
+            try:
+                import omni.kit.app  # type: ignore
+
+                kit_app = omni.kit.app.get_app()
+            except Exception:
+                kit_app = None
+            while (time.monotonic() - t_hold) < float(gui_hold_s):
+                if kit_app is not None and not kit_app.is_running():
+                    break
+                try:
+                    raw.sim.render()
+                except Exception:
+                    break
+                time.sleep(0.03)
 
     session_runtime.run_session = hooked_run
     cli_args = [
@@ -521,18 +706,20 @@ def run_revolab_replay(
         "--steps", str(total_steps + 1),
         "--output", str(session_out),
         "--condition", "no_dr",
+        "--no-contact-timeline",
     ]
     if gui:
-        cli_args.extend(["--tactile-gui-vis", "--no-live-plot"])
+        cli_args.append("--no-live-plot")
+        if tactile_gui_vis:
+            cli_args.append("--tactile-gui-vis")
         if record_video:
-            cli_args.extend(["--record-video", "--record-hz", "20"])
+            cli_args.extend(["--record-video", "--record-hz", str(record_hz)])
         session_main(evaluation=False, argv=cli_args)
     else:
         if record_video:
-            cli_args.extend(["--headless", "--record-video", "--record-hz", "20", "--no-live-plot"])
+            cli_args.extend(["--headless", "--record-video", "--record-hz", str(record_hz), "--no-live-plot"])
             session_main(evaluation=False, argv=cli_args)
         else:
-            cli_args.append("--phase-analysis")
             session_main(evaluation=True, argv=cli_args)
 
     plan["completed"] = True
@@ -549,7 +736,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--low-torque-cfg", type=Path, default=None)
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--num-envs", type=int, default=None)
+    parser.add_argument("--max-frames", type=int, default=None, help="Optional cap on replayed frames")
     parser.add_argument("--gui", action="store_true", help="Launch interactive Isaac Sim 3D GUI viewport")
+    parser.add_argument("--tactile-gui-vis", action="store_true", help="Enable 3D taxel debug markers in Isaac Sim GUI")
+    parser.add_argument("--gui-hold-s", type=float, default=30.0, help="Seconds to keep Isaac Sim viewport open after replay")
     parser.add_argument("--record-video", action="store_true", help="Record Isaac Sim RGB MP4 video alongside NPZ")
     parser.add_argument("--dry-run", action="store_true", help="Validate trial and print plan without launching Isaac Sim")
     args = parser.parse_args(argv)
@@ -562,6 +752,9 @@ def main(argv: list[str] | None = None) -> int:
         low_torque_cfg=args.low_torque_cfg,
         gui=args.gui,
         record_video=args.record_video,
+        tactile_gui_vis=args.tactile_gui_vis,
+        gui_hold_s=args.gui_hold_s,
+        max_frames=args.max_frames,
         num_envs=args.num_envs,
         output_dir=args.output,
         dry_run=args.dry_run,
