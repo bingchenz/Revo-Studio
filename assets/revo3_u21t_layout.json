@@ -1,0 +1,4120 @@
+{
+  "schema_version": 3,
+  "layout_version": "revo3_right_official_mt_registered_v1",
+  "layout_name": "estimated_official",
+  "hand": "right",
+  "units": "metre",
+  "source": {
+    "source_repository": "https://github.com/BrainCoTech/RevoSim",
+    "source_commit": "c862db29a964422721e231533a80078181d381a5",
+    "source_path": "src/revosim/assets/release_layouts.json",
+    "source_sha256": "530dbf24d2fcaed1ce99a2dfbfe4481565fd3e0cdfda67d2c97bf490cd1e716d",
+    "license": "MIT"
+  },
+  "registration": {
+    "method": "ordered_normal_line_outer_skin_transfer",
+    "source_sample_offset_removed_m": 0.0002,
+    "target": "current task DIP visual CAD, outer-facing triangles; not nearest inner wall",
+    "kinematic_model_replaced": false,
+    "hardware_channel_mapping_verified": false
+  },
+  "query_offset_m": 0.0002,
+  "visual_marker_radius_m": 0.0004,
+  "fingers": {
+    "thumb": {
+      "source_link": "right_thumb_DIP_link",
+      "target_link": "right_thumb_DIP_Link",
+      "target_mesh": "assets/urdf/Tianji_Revo3/meshes/right_hand_right_thumb_DIP_Link.STL",
+      "target_mesh_sha256": "9c29beced59e6cbdc686a68c968d905d8abaf3120ab953fb6a3f1bb492100b73",
+      "graph_origin_dip_m": [
+        0.0030021563867704336,
+        0.022390792360065363,
+        0.0009679792672216135
+      ],
+      "graph_basis_dip": [
+        [
+          -0.662554400350203,
+          0.7391388247946128,
+          -0.12122485000123238
+        ],
+        [
+          0.17997815976375278,
+          0.0,
+          -0.98367060645729
+        ]
+      ],
+      "sensor_plane_from_finger_xy": [
+        [
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          0.0
+        ]
+      ],
+      "sensors": [
+        {
+          "official_sensor_id": 1,
+          "official_point_id": "right_thumb_fingertip_1_link",
+          "skin_position_dip_m": [
+            -0.004428096894715183,
+            0.030403534442819444,
+            -0.006466894097910887
+          ],
+          "normal_dip": [
+            -0.3199026793256053,
+            0.09981789547352399,
+            -0.9421776178107477
+          ],
+          "source_skin_position_m": [
+            -0.004340445862970682,
+            0.03143772510192021,
+            -0.007445698898202159
+          ],
+          "source_normal": [
+            0.0614389358261784,
+            0.7249152950274423,
+            -0.6860926119700044
+          ],
+          "normal_transfer_m": -0.0014266365549117231,
+          "target_triangle_index": 1674,
+          "position_finger_longitudinal_lateral_m": [
+            0.011746767182260366,
+            0.005976183079832672
+          ],
+          "position_sensor_plane_uv_m": [
+            0.005976183079832672,
+            0.011746767182260366
+          ]
+        },
+        {
+          "official_sensor_id": 2,
+          "official_point_id": "right_thumb_fingertip_2_link",
+          "skin_position_dip_m": [
+            -0.00401450386013706,
+            0.03414098545535432,
+            -0.0026921675860333526
+          ],
+          "normal_dip": [
+            -0.4274796767067098,
+            0.8884683233308307,
+            -0.16698851589384717
+          ],
+          "source_skin_position_m": [
+            -0.004089522998198523,
+            0.033771564087760345,
+            -0.0026280350095301414
+          ],
+          "source_normal": [
+            0.19619099425745326,
+            0.9661154110945701,
+            -0.16772032142182913
+          ],
+          "normal_transfer_m": 0.0003823780920495197,
+          "target_triangle_index": 671,
+          "position_finger_longitudinal_lateral_m": [
+            0.013777643791180873,
+            0.0023375332759381644
+          ],
+          "position_sensor_plane_uv_m": [
+            0.0023375332759381644,
+            0.013777643791180873
+          ]
+        },
+        {
+          "official_sensor_id": 3,
+          "official_point_id": "right_thumb_fingertip_3_link",
+          "skin_position_dip_m": [
+            -0.004909161502215158,
+            0.0329346117994685,
+            0.0018917810695729318
+          ],
+          "normal_dip": [
+            -0.34815002081935376,
+            0.8502771363868735,
+            0.39474086986429685
+          ],
+          "source_skin_position_m": [
+            -0.004792418175558842,
+            0.033729696271066104,
+            0.0020640667570706386
+          ],
+          "source_normal": [
+            0.14204593622000453,
+            0.967408770820385,
+            0.2096263870393572
+          ],
+          "normal_transfer_m": -0.0008218702327076812,
+          "target_triangle_index": 1303,
+          "position_finger_longitudinal_lateral_m": [
+            0.012923037054282804,
+            -0.0023325811141309428
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.0023325811141309428,
+            0.012923037054282804
+          ]
+        },
+        {
+          "official_sensor_id": 4,
+          "official_point_id": "right_thumb_fingertip_4_link",
+          "skin_position_dip_m": [
+            -0.006194876959244589,
+            0.03003965280413241,
+            0.005007629788023853
+          ],
+          "normal_dip": [
+            -0.4503870642576485,
+            0.5874432931329177,
+            0.6723554638006073
+          ],
+          "source_skin_position_m": [
+            -0.006589984652374543,
+            0.03127863658872286,
+            0.006469820415228825
+          ],
+          "source_normal": [
+            -0.20191189058283604,
+            0.6331579027641303,
+            0.7472232990268659
+          ],
+          "normal_transfer_m": -0.001956832220180007,
+          "target_triangle_index": 1207,
+          "position_finger_longitudinal_lateral_m": [
+            0.01125739860477387,
+            -0.0056289506145747
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.0056289506145747,
+            0.01125739860477387
+          ]
+        },
+        {
+          "official_sensor_id": 5,
+          "official_point_id": "right_thumb_fingertip_5_link",
+          "skin_position_dip_m": [
+            0.001627186590074674,
+            0.028239255141944426,
+            -0.0071755707485738505
+          ],
+          "normal_dip": [
+            0.13474863619187918,
+            0.09416307158621968,
+            -0.9863955195528197
+          ],
+          "source_skin_position_m": [
+            0.001817116267377716,
+            0.02841418958830859,
+            -0.0073714925021671
+          ],
+          "source_normal": [
+            0.5859664274708672,
+            0.5397035051770697,
+            -0.6044530357079974
+          ],
+          "normal_transfer_m": -0.0003241306470795798,
+          "target_triangle_index": 1829,
+          "position_finger_longitudinal_lateral_m": [
+            0.006221018825744861,
+            0.007763106249012753
+          ],
+          "position_sensor_plane_uv_m": [
+            0.007763106249012753,
+            0.006221018825744861
+          ]
+        },
+        {
+          "official_sensor_id": 6,
+          "official_point_id": "right_thumb_fingertip_6_link",
+          "skin_position_dip_m": [
+            0.005828161505100477,
+            0.03283094689137374,
+            -0.001827936612425838
+          ],
+          "normal_dip": [
+            0.6210552793356062,
+            0.7837651685510892,
+            0.0015813207943539895
+          ],
+          "source_skin_position_m": [
+            0.0025149995547134206,
+            0.02985856943889774,
+            -0.0017168508072001251
+          ],
+          "source_normal": [
+            0.7441192349018831,
+            0.6675807789950191,
+            -0.024949303906909914
+          ],
+          "normal_transfer_m": 0.004452461104333525,
+          "target_triangle_index": 776,
+          "position_finger_longitudinal_lateral_m": [
+            0.006183275907509984,
+            0.0032588794696163637
+          ],
+          "position_sensor_plane_uv_m": [
+            0.0032588794696163637,
+            0.006183275907509984
+          ]
+        },
+        {
+          "official_sensor_id": 7,
+          "official_point_id": "right_thumb_fingertip_7_link",
+          "skin_position_dip_m": [
+            0.004004308120991951,
+            0.03196814343245065,
+            0.0038712431995304095
+          ],
+          "normal_dip": [
+            0.2739273731802758,
+            0.739848053422037,
+            0.614482426168704
+          ],
+          "source_skin_position_m": [
+            0.0017638437870817576,
+            0.02985306443679593,
+            0.00311615622968401
+          ],
+          "source_normal": [
+            0.7062618619961462,
+            0.6667366255873255,
+            0.23802616324715944
+          ],
+          "normal_transfer_m": 0.0031722855989672833,
+          "target_triangle_index": 860,
+          "position_finger_longitudinal_lateral_m": [
+            0.006063064240253111,
+            -0.0026754899680705275
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.0026754899680705275,
+            0.006063064240253111
+          ]
+        },
+        {
+          "official_sensor_id": 8,
+          "official_point_id": "right_thumb_fingertip_8_link",
+          "skin_position_dip_m": [
+            -0.0006050901428356912,
+            0.02813382544646382,
+            0.0076557261604334945
+          ],
+          "normal_dip": [
+            -0.03252638486239572,
+            0.489590253690704,
+            0.8713457509960414
+          ],
+          "source_skin_position_m": [
+            -0.0004035826410747393,
+            0.028411538542001777,
+            0.008039481039262122
+          ],
+          "source_normal": [
+            0.3914445155280685,
+            0.5394800054025674,
+            0.7454746910753186
+          ],
+          "normal_transfer_m": -0.0005147792184266861,
+          "target_triangle_index": 1316,
+          "position_finger_longitudinal_lateral_m": [
+            0.005824174673599852,
+            -0.007227765634491282
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.007227765634491282,
+            0.005824174673599852
+          ]
+        },
+        {
+          "official_sensor_id": 9,
+          "official_point_id": "right_thumb_fingertip_9_link",
+          "skin_position_dip_m": [
+            -0.006266471400408897,
+            0.02443796728681549,
+            0.008057293046774251
+          ],
+          "normal_dip": [
+            -0.3343457373556681,
+            0.2558213102192649,
+            0.9070658108151765
+          ],
+          "source_skin_position_m": [
+            -0.006647149707825698,
+            0.0246092098820465,
+            0.009105861170415126
+          ],
+          "source_normal": [
+            -0.33730173072113034,
+            0.15173027361749702,
+            0.9290885138244309
+          ],
+          "normal_transfer_m": -0.001128598737406221,
+          "target_triangle_index": 1164,
+          "position_finger_longitudinal_lateral_m": [
+            0.006794715595572977,
+            -0.008641700157570285
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.008641700157570285,
+            0.006794715595572977
+          ]
+        },
+        {
+          "official_sensor_id": 10,
+          "official_point_id": "right_thumb_fingertip_10_link",
+          "skin_position_dip_m": [
+            0.005543616010764277,
+            0.023367658804750762,
+            -0.006756442913861915
+          ],
+          "normal_dip": [
+            0.35267988646556736,
+            0.14261148824907285,
+            -0.9248128789663447
+          ],
+          "source_skin_position_m": [
+            0.005269741352173651,
+            0.023251324080551486,
+            -0.006602605659748573
+          ],
+          "source_normal": [
+            0.8176018747359264,
+            0.3472956902682561,
+            -0.45925252089606877
+          ],
+          "normal_transfer_m": 0.00033497312940859324,
+          "target_triangle_index": 1819,
+          "position_finger_longitudinal_lateral_m": [
+            -2.5423421035392403e-05,
+            0.008055694277638867
+          ],
+          "position_sensor_plane_uv_m": [
+            0.008055694277638867,
+            -2.5423421035392403e-05
+          ]
+        },
+        {
+          "official_sensor_id": 11,
+          "official_point_id": "right_thumb_fingertip_11_link",
+          "skin_position_dip_m": [
+            0.009381643182704427,
+            0.0253285731091136,
+            -0.0016907992504687176
+          ],
+          "normal_dip": [
+            0.9565618976828707,
+            0.1765337665103306,
+            -0.23200251115671391
+          ],
+          "source_skin_position_m": [
+            0.005976119051219302,
+            0.02402073059648409,
+            -0.001724326371302251
+          ],
+          "source_normal": [
+            0.9334874082426238,
+            0.3584923995155004,
+            0.009190111103128186
+          ],
+          "normal_transfer_m": 0.003648173613714124,
+          "target_triangle_index": 631,
+          "position_finger_longitudinal_lateral_m": [
+            -0.001733019211272823,
+            0.003763530570701422
+          ],
+          "position_sensor_plane_uv_m": [
+            0.003763530570701422,
+            -0.001733019211272823
+          ]
+        },
+        {
+          "official_sensor_id": 12,
+          "official_point_id": "right_thumb_fingertip_12_link",
+          "skin_position_dip_m": [
+            0.00964334561118614,
+            0.025838749804039267,
+            0.0018560240447413798
+          ],
+          "normal_dip": [
+            0.9639569387312302,
+            0.2530165413319309,
+            0.08227788332439247
+          ],
+          "source_skin_position_m": [
+            0.0056961940387108626,
+            0.02415295404317362,
+            0.0012081148598556968
+          ],
+          "source_normal": [
+            0.9093347142638014,
+            0.38836932870874485,
+            0.14926366588386325
+          ],
+          "normal_transfer_m": 0.004340702615396022,
+          "target_triangle_index": 1053,
+          "position_finger_longitudinal_lateral_m": [
+            -0.00195928302606348,
+            0.0003217254703891057
+          ],
+          "position_sensor_plane_uv_m": [
+            0.0003217254703891057,
+            -0.00195928302606348
+          ]
+        },
+        {
+          "official_sensor_id": 13,
+          "official_point_id": "right_thumb_fingertip_13_link",
+          "skin_position_dip_m": [
+            0.008590856311667535,
+            0.02574960485409733,
+            0.005372816894949083
+          ],
+          "normal_dip": [
+            0.7703509763769012,
+            0.34321047768167,
+            0.537369464339643
+          ],
+          "source_skin_position_m": [
+            0.005031059811055942,
+            0.024108210238045616,
+            0.00417824209158691
+          ],
+          "source_normal": [
+            0.8686737105738223,
+            0.4005387250076153,
+            0.29150422694565004
+          ],
+          "normal_transfer_m": 0.00409796734640454,
+          "target_triangle_index": 866,
+          "position_finger_longitudinal_lateral_m": [
+            -0.001754164788634219,
+            -0.0033270653726577663
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.0033270653726577663,
+            -0.001754164788634219
+          ]
+        },
+        {
+          "official_sensor_id": 14,
+          "official_point_id": "right_thumb_fingertip_14_link",
+          "skin_position_dip_m": [
+            0.003802395755203827,
+            0.0235998268895809,
+            0.008972322075699842
+          ],
+          "normal_dip": [
+            0.1796030976940736,
+            0.21458142353597928,
+            0.9600508007246106
+          ],
+          "source_skin_position_m": [
+            0.003109262329380238,
+            0.023255432619852454,
+            0.00828700589980317
+          ],
+          "source_normal": [
+            0.6704849213766904,
+            0.333141003244922,
+            0.6629231042613165
+          ],
+          "normal_transfer_m": 0.0010337792897719383,
+          "target_triangle_index": 1047,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0006068830099230071,
+            -0.007729611135806677
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.007729611135806677,
+            -0.0006068830099230071
+          ]
+        },
+        {
+          "official_sensor_id": 15,
+          "official_point_id": "right_thumb_fingertip_15_link",
+          "skin_position_dip_m": [
+            -0.003271664007924277,
+            0.02012207495982479,
+            0.009821517788280693
+          ],
+          "normal_dip": [
+            -0.12872845974884872,
+            0.12383570733365472,
+            0.9839175276616747
+          ],
+          "source_skin_position_m": [
+            -0.0034854439042780105,
+            0.020247885647264388,
+            0.010721053771711897
+          ],
+          "source_normal": [
+            -0.22910459379684564,
+            0.1348293592277615,
+            0.9640187389213
+          ],
+          "normal_transfer_m": -0.0009331104750492209,
+          "target_triangle_index": 1191,
+          "position_finger_longitudinal_lateral_m": [
+            0.0014065813173114014,
+            -0.009838116255628618
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.009838116255628618,
+            0.0014065813173114014
+          ]
+        },
+        {
+          "official_sensor_id": 16,
+          "official_point_id": "right_thumb_fingertip_16_link",
+          "skin_position_dip_m": [
+            0.007154333669619825,
+            0.017813154526543782,
+            -0.007062807658105704
+          ],
+          "normal_dip": [
+            0.30809831229080736,
+            0.16644447283689992,
+            -0.9366811983944177
+          ],
+          "source_skin_position_m": [
+            0.006803443010168794,
+            0.01773004630439655,
+            -0.006898087146192618
+          ],
+          "source_normal": [
+            0.8851057505450322,
+            0.20963671548046578,
+            -0.41550000947614607
+          ],
+          "normal_transfer_m": 0.00039643924947381514,
+          "target_triangle_index": 1368,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0051610222379758494,
+            0.008646950271546092
+          ],
+          "position_sensor_plane_uv_m": [
+            0.008646950271546092,
+            -0.0051610222379758494
+          ]
+        },
+        {
+          "official_sensor_id": 17,
+          "official_point_id": "right_thumb_fingertip_17_link",
+          "skin_position_dip_m": [
+            0.010433049335209563,
+            0.01879762626180264,
+            -0.0019004594433959371
+          ],
+          "normal_dip": [
+            0.9588322873727052,
+            0.1429233311344268,
+            -0.24538452703678112
+          ],
+          "source_skin_position_m": [
+            0.007650704774750643,
+            0.018222387492538863,
+            -0.0018510101300226248
+          ],
+          "source_normal": [
+            0.9791413623131705,
+            0.2024336166687364,
+            -0.017401823178150862
+          ],
+          "normal_transfer_m": 0.002841616816070129,
+          "target_triangle_index": 372,
+          "position_finger_longitudinal_lateral_m": [
+            -0.007231493336249051,
+            0.004158997284320254
+          ],
+          "position_sensor_plane_uv_m": [
+            0.004158997284320254,
+            -0.007231493336249051
+          ]
+        },
+        {
+          "official_sensor_id": 18,
+          "official_point_id": "right_thumb_fingertip_18_link",
+          "skin_position_dip_m": [
+            0.010838356009089495,
+            0.018984061815415527,
+            0.0021293607533795786
+          ],
+          "normal_dip": [
+            0.9913825782212046,
+            0.12557651094255687,
+            0.03729776801594367
+          ],
+          "source_skin_position_m": [
+            0.007374622809356886,
+            0.018263333844076565,
+            0.0015254963232793697
+          ],
+          "source_normal": [
+            0.9650735029814331,
+            0.2008109250592651,
+            0.16825012992562013
+          ],
+          "normal_transfer_m": 0.0035890874519215223,
+          "target_triangle_index": 378,
+          "position_finger_longitudinal_lateral_m": [
+            -0.00785074364940819,
+            0.0002679279567491251
+          ],
+          "position_sensor_plane_uv_m": [
+            0.0002679279567491251,
+            -0.00785074364940819
+          ]
+        },
+        {
+          "official_sensor_id": 19,
+          "official_point_id": "right_thumb_fingertip_19_link",
+          "skin_position_dip_m": [
+            0.010017579381628658,
+            0.018955715508952635,
+            0.005680383739887492
+          ],
+          "normal_dip": [
+            0.8652501232584464,
+            0.09796192955767496,
+            0.49167640227956894
+          ],
+          "source_skin_position_m": [
+            0.006673415593705514,
+            0.018231125869807532,
+            0.0046300450662761505
+          ],
+          "source_normal": [
+            0.9342962776932929,
+            0.2024366764430596,
+            0.2934448117093661
+          ],
+          "normal_transfer_m": 0.003579339731695852,
+          "target_triangle_index": 383,
+          "position_finger_longitudinal_lateral_m": [
+            -0.007758358567716014,
+            -0.003372830844920392
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.003372830844920392,
+            -0.007758358567716014
+          ]
+        },
+        {
+          "official_sensor_id": 20,
+          "official_point_id": "right_thumb_fingertip_20_link",
+          "skin_position_dip_m": [
+            0.005146150589160985,
+            0.017910021491779473,
+            0.009552354184057484
+          ],
+          "normal_dip": [
+            0.26742384947231057,
+            0.08525990709769261,
+            0.9597995795868552
+          ],
+          "source_skin_position_m": [
+            0.004512738300249639,
+            0.01772829622129503,
+            0.008990373664094359
+          ],
+          "source_normal": [
+            0.7313735699186771,
+            0.2098302513945203,
+            0.6488944188572763
+          ],
+          "normal_transfer_m": 0.0008660584890725216,
+          "target_triangle_index": 391,
+          "position_finger_longitudinal_lateral_m": [
+            -0.005773064068525723,
+            -0.008058325149410283
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.008058325149410283,
+            -0.005773064068525723
+          ]
+        },
+        {
+          "official_sensor_id": 21,
+          "official_point_id": "right_thumb_fingertip_21_link",
+          "skin_position_dip_m": [
+            -0.003238768090490858,
+            0.01704496187998365,
+            0.010130646919706816
+          ],
+          "normal_dip": [
+            -0.09996910349332656,
+            0.023376779659695195,
+            0.9947158913576694
+          ],
+          "source_skin_position_m": [
+            -0.0034737791559600684,
+            0.01716938277710313,
+            0.011128382976926643
+          ],
+          "source_normal": [
+            -0.22759955902196752,
+            0.12049705515343459,
+            0.9662706144928325
+          ],
+          "normal_transfer_m": -0.001032563799679979,
+          "target_triangle_index": 429,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0009271018957197221,
+            -0.010136276949128761
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.010136276949128761,
+            -0.0009271018957197221
+          ]
+        },
+        {
+          "official_sensor_id": 22,
+          "official_point_id": "right_thumb_fingertip_22_link",
+          "skin_position_dip_m": [
+            0.007047340642264336,
+            0.01529115116185803,
+            -0.007571090408463309
+          ],
+          "normal_dip": [
+            0.30786155151020833,
+            0.1853043385311691,
+            -0.9332114268606302
+          ],
+          "source_skin_position_m": [
+            0.006963043342331356,
+            0.015275940050430162,
+            -0.007526465473537754
+          ],
+          "source_normal": [
+            0.8727720528425359,
+            0.15748823458725858,
+            -0.4620242415107832
+          ],
+          "normal_transfer_m": 9.658570030792269e-05,
+          "target_triangle_index": 1369,
+          "position_finger_longitudinal_lateral_m": [
+            -0.006892627639826253,
+            0.009127676664671142
+          ],
+          "position_sensor_plane_uv_m": [
+            0.009127676664671142,
+            -0.006892627639826253
+          ]
+        },
+        {
+          "official_sensor_id": 23,
+          "official_point_id": "right_thumb_fingertip_23_link",
+          "skin_position_dip_m": [
+            0.010847676775906919,
+            0.015753903902648556,
+            -0.0019310356596412973
+          ],
+          "normal_dip": [
+            0.9765472033845801,
+            0.11733309423074943,
+            -0.18052286436901363
+          ],
+          "source_skin_position_m": [
+            0.008149894724537912,
+            0.015344820325183098,
+            -0.001955251839890468
+          ],
+          "source_normal": [
+            0.988658719280809,
+            0.14991724241421764,
+            0.008874526294245597
+          ],
+          "normal_transfer_m": 0.002728729336784169,
+          "target_triangle_index": 459,
+          "position_finger_longitudinal_lateral_m": [
+            -0.009752233341907314,
+            0.004263698093261762
+          ],
+          "position_sensor_plane_uv_m": [
+            0.004263698093261762,
+            -0.009752233341907314
+          ]
+        },
+        {
+          "official_sensor_id": 24,
+          "official_point_id": "right_thumb_fingertip_24_link",
+          "skin_position_dip_m": [
+            0.011230261447812664,
+            0.01588026250009069,
+            0.0021992711501012162
+          ],
+          "normal_dip": [
+            0.9949990240301685,
+            0.09286056363504824,
+            0.0367948080630039
+          ],
+          "source_skin_position_m": [
+            0.00785204994192305,
+            0.015372175418849152,
+            0.0016106621522314485
+          ],
+          "source_normal": [
+            0.9745186235458384,
+            0.14656877527937334,
+            0.16979707440185499
+          ],
+          "normal_transfer_m": 0.0034665438138039976,
+          "target_triangle_index": 455,
+          "position_finger_longitudinal_lateral_m": [
+            -0.010413015778039034,
+            0.0002696935740710842
+          ],
+          "position_sensor_plane_uv_m": [
+            0.0002696935740710842,
+            -0.010413015778039034
+          ]
+        },
+        {
+          "official_sensor_id": 25,
+          "official_point_id": "right_thumb_fingertip_25_link",
+          "skin_position_dip_m": [
+            0.010193776001583695,
+            0.015896075166520703,
+            0.006002481056691269
+          ],
+          "normal_dip": [
+            0.8709923208320006,
+            0.08589003467915104,
+            0.4837305851344314
+          ],
+          "source_skin_position_m": [
+            0.0070742157638803305,
+            0.015376562015268921,
+            0.005024137700916614
+          ],
+          "source_normal": [
+            0.9423532743227859,
+            0.15693395281133754,
+            0.2955368688135765
+          ],
+          "normal_transfer_m": 0.003310393588800558,
+          "target_triangle_index": 449,
+          "position_finger_longitudinal_lateral_m": [
+            -0.010175643579508719,
+            -0.0036579569644629283
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.0036579569644629283,
+            -0.010175643579508719
+          ]
+        },
+        {
+          "official_sensor_id": 26,
+          "official_point_id": "right_thumb_fingertip_26_link",
+          "skin_position_dip_m": [
+            0.004700221923966439,
+            0.01534538848627933,
+            0.009809466776265718
+          ],
+          "normal_dip": [
+            0.2655151427880434,
+            0.03583037633886549,
+            0.9634406536376074
+          ],
+          "source_skin_position_m": [
+            0.004499679380648113,
+            0.015298546201472765,
+            0.009616600515255293
+          ],
+          "source_normal": [
+            0.7107644383594138,
+            0.1660187893356979,
+            0.6835580990311915
+          ],
+          "normal_transfer_m": 0.00028215050232566164,
+          "target_triangle_index": 440,
+          "position_finger_longitudinal_lateral_m": [
+            -0.007404400330297507,
+            -0.008391496669463183
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.008391496669463183,
+            -0.007404400330297507
+          ]
+        },
+        {
+          "official_sensor_id": 27,
+          "official_point_id": "right_thumb_fingertip_27_link",
+          "skin_position_dip_m": [
+            -0.0031326692081067925,
+            0.013888078263013939,
+            0.010153426784299932
+          ],
+          "normal_dip": [
+            -0.09310260006981205,
+            -0.029391911734215823,
+            0.9952225989118457
+          ],
+          "source_skin_position_m": [
+            -0.0034363913915750133,
+            0.01399193261590663,
+            0.011479369107012846
+          ],
+          "source_normal": [
+            -0.2226307414310662,
+            0.07612605480877842,
+            0.9719261169189275
+          ],
+          "normal_transfer_m": -0.0013642418900278565,
+          "target_triangle_index": 226,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0033335349094442313,
+            -0.010139589350743612
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.010139589350743612,
+            -0.0033335349094442313
+          ]
+        },
+        {
+          "official_sensor_id": 28,
+          "official_point_id": "right_thumb_fingertip_28_link",
+          "skin_position_dip_m": [
+            -0.003977114631641877,
+            0.024208348791646763,
+            -0.007235001207095104
+          ],
+          "normal_dip": [
+            -0.2709456088320539,
+            0.10279994023558618,
+            -0.9570896767504014
+          ],
+          "source_skin_position_m": [
+            -0.004381601050652845,
+            0.024615353476740362,
+            -0.010107323946419007
+          ],
+          "source_normal": [
+            -0.13809341039015266,
+            0.13895315730692345,
+            -0.9806233885040956
+          ],
+          "normal_transfer_m": -0.0029290783526033626,
+          "target_triangle_index": 1705,
+          "position_finger_longitudinal_lateral_m": [
+            0.006961978326884767,
+            0.006812914423542093
+          ],
+          "position_sensor_plane_uv_m": [
+            0.006812914423542093,
+            0.006961978326884767
+          ]
+        },
+        {
+          "official_sensor_id": 29,
+          "official_point_id": "right_thumb_fingertip_29_link",
+          "skin_position_dip_m": [
+            -0.001188832757729111,
+            0.020254413859552883,
+            -0.008131380712269981
+          ],
+          "normal_dip": [
+            -0.05158144944903957,
+            0.14131232623909534,
+            -0.9886203419541961
+          ],
+          "source_skin_position_m": [
+            -0.001051742374013849,
+            0.020618306085120122,
+            -0.010800391217140555
+          ],
+          "source_normal": [
+            0.050827133238120804,
+            0.13491536117980282,
+            -0.9895526503650615
+          ],
+          "normal_transfer_m": -0.0026971889811885537,
+          "target_triangle_index": 555,
+          "position_finger_longitudinal_lateral_m": [
+            0.0023007465539439196,
+            0.008196486435582798
+          ],
+          "position_sensor_plane_uv_m": [
+            0.008196486435582798,
+            0.0023007465539439196
+          ]
+        },
+        {
+          "official_sensor_id": 30,
+          "official_point_id": "right_thumb_fingertip_30_link",
+          "skin_position_dip_m": [
+            -0.0009745391995362479,
+            0.017071700331174992,
+            -0.008583135830096712
+          ],
+          "normal_dip": [
+            -0.1009121663958808,
+            0.12648462085005382,
+            -0.9868223626173599
+          ],
+          "source_skin_position_m": [
+            -0.000829362286432185,
+            0.017393426721822272,
+            -0.011209725577966762
+          ],
+          "source_normal": [
+            0.05477961478983528,
+            0.12139704151685049,
+            -0.991091293531748
+          ],
+          "normal_transfer_m": -0.0026501995981724476,
+          "target_triangle_index": 550,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0001389377766307784,
+            0.008679432826558382
+          ],
+          "position_sensor_plane_uv_m": [
+            0.008679432826558382,
+            -0.0001389377766307784
+          ]
+        },
+        {
+          "official_sensor_id": 31,
+          "official_point_id": "right_thumb_fingertip_31_link",
+          "skin_position_dip_m": [
+            -0.0007616222190666983,
+            0.013884288092533299,
+            -0.00913166602018282
+          ],
+          "normal_dip": [
+            -0.06059344384256102,
+            0.18425949885619491,
+            -0.9810080894898688
+          ],
+          "source_skin_position_m": [
+            -0.0006627220084724664,
+            0.014073776247743766,
+            -0.011549985839063158
+          ],
+          "source_normal": [
+            0.0407374374709259,
+            0.07805101554371947,
+            -0.9961167101102643
+          ],
+          "normal_transfer_m": -0.0024277474660701582,
+          "target_triangle_index": 579,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0025694515051414082,
+            0.00925732625762788
+          ],
+          "position_sensor_plane_uv_m": [
+            0.00925732625762788,
+            -0.0025694515051414082
+          ]
+        }
+      ],
+      "max_normal_transfer_m": 0.004452461104333525,
+      "mean_normal_transfer_m": 0.0020266659239937153
+    },
+    "index": {
+      "source_link": "right_index_DIP_link",
+      "target_link": "right_index_DIP_Link",
+      "target_mesh": "assets/urdf/Tianji_Revo3/meshes/right_hand_right_index_DIP_Link.STL",
+      "target_mesh_sha256": "2bffc0c8d3c8f008846b1a4007eb21ae2bfd3c7c64e9029142780c5e3256cd8d",
+      "graph_origin_dip_m": [
+        0.003283514253892898,
+        0.0010372302139884334,
+        0.020078430468560837
+      ],
+      "graph_basis_dip": [
+        [
+          -0.5189482132965854,
+          0.0142888098683256,
+          0.8546862475954721
+        ],
+        [
+          0.027523741652017753,
+          0.9996211500590977,
+          0.0
+        ]
+      ],
+      "sensor_plane_from_finger_xy": [
+        [
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          0.0
+        ]
+      ],
+      "sensors": [
+        {
+          "official_sensor_id": 1,
+          "official_point_id": "right_index_fingertip_1_link",
+          "skin_position_dip_m": [
+            -0.002543706905635487,
+            -0.002983311571425475,
+            0.029504640075997863
+          ],
+          "normal_dip": [
+            0.12653150186096568,
+            -0.3424377358214617,
+            0.9309812974073535
+          ],
+          "source_skin_position_m": [
+            -0.002669407655870381,
+            -0.0028224091468313575,
+            0.029050683487000767
+          ],
+          "source_normal": [
+            0.2525319119956196,
+            -0.3232518250810239,
+            0.9119955542685632
+          ],
+          "normal_transfer_m": 0.0004977618442023855,
+          "target_triangle_index": 2871,
+          "position_finger_longitudinal_lateral_m": [
+            0.011023028970510614,
+            -0.004179405533140139
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.004179405533140139,
+            0.011023028970510614
+          ]
+        },
+        {
+          "official_sensor_id": 2,
+          "official_point_id": "right_index_fingertip_2_link",
+          "skin_position_dip_m": [
+            -0.0020675156982839405,
+            0.0018752893080718953,
+            0.030230931816236237
+          ],
+          "normal_dip": [
+            0.15236644795910545,
+            0.00230337680682442,
+            0.9883213849713113
+          ],
+          "source_skin_position_m": [
+            -0.0022258920622812896,
+            0.0018733721746932372,
+            0.02962410812465935
+          ],
+          "source_normal": [
+            0.2525319846886413,
+            0.0030568797313307327,
+            0.967583718442763
+          ],
+          "normal_transfer_m": 0.0006271536819093185,
+          "target_triangle_index": 2864,
+          "position_finger_longitudinal_lateral_m": [
+            0.011466085580585123,
+            0.0006904612294692715
+          ],
+          "position_sensor_plane_uv_m": [
+            0.0006904612294692715,
+            0.011466085580585123
+          ]
+        },
+        {
+          "official_sensor_id": 3,
+          "official_point_id": "right_index_fingertip_3_link",
+          "skin_position_dip_m": [
+            -0.002178916630392031,
+            0.006969627622406514,
+            0.02887216177518587
+          ],
+          "normal_dip": [
+            0.1712510904420701,
+            0.436938666170338,
+            0.8830388813793466
+          ],
+          "source_skin_position_m": [
+            -0.002273316609551183,
+            0.006741881050793076,
+            0.028458697755604084
+          ],
+          "source_normal": [
+            0.19610043778741607,
+            0.4731060620541304,
+            0.8589035291272338
+          ],
+          "normal_transfer_m": 0.0004813858664685226,
+          "target_triangle_index": 2856,
+          "position_finger_longitudinal_lateral_m": [
+            0.010435366859110161,
+            0.005779803383559432
+          ],
+          "position_sensor_plane_uv_m": [
+            0.005779803383559432,
+            0.010435366859110161
+          ]
+        },
+        {
+          "official_sensor_id": 4,
+          "official_point_id": "right_index_fingertip_4_link",
+          "skin_position_dip_m": [
+            0.002056336165204895,
+            -0.004320190763578087,
+            0.02731853593559355
+          ],
+          "normal_dip": [
+            0.47545206274382296,
+            -0.4102648604090152,
+            0.7782210999106969
+          ],
+          "source_skin_position_m": [
+            0.0016805419292689559,
+            -0.003982480443391882,
+            0.02670953800225742
+          ],
+          "source_normal": [
+            0.4749103099870339,
+            -0.42678172656376484,
+            0.7696216962503535
+          ],
+          "normal_transfer_m": 0.0007912951730742577,
+          "target_triangle_index": 3028,
+          "position_finger_longitudinal_lateral_m": [
+            0.006748309280601981,
+            -0.005389167851619846
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.005389167851619846,
+            0.006748309280601981
+          ]
+        },
+        {
+          "official_sensor_id": 5,
+          "official_point_id": "right_index_fingertip_5_link",
+          "skin_position_dip_m": [
+            0.0034574628884607647,
+            0.0014219941565833567,
+            0.027774164081957743
+          ],
+          "normal_dip": [
+            0.6261425259720882,
+            -0.02186721437673362,
+            0.7794019259051744
+          ],
+          "source_skin_position_m": [
+            0.002831060403341701,
+            0.001438353264874355,
+            0.02698237670064696
+          ],
+          "source_normal": [
+            0.620360151625694,
+            -0.01620130689286103,
+            0.7841497305552743
+          ],
+          "normal_transfer_m": 0.0010097400412930062,
+          "target_triangle_index": 2977,
+          "position_finger_longitudinal_lateral_m": [
+            0.006492665170234096,
+            0.0003894058920765771
+          ],
+          "position_sensor_plane_uv_m": [
+            0.0003894058920765771,
+            0.006492665170234096
+          ]
+        },
+        {
+          "official_sensor_id": 6,
+          "official_point_id": "right_index_fingertip_6_link",
+          "skin_position_dip_m": [
+            0.0027111146827136167,
+            0.0073275098562209755,
+            0.0266315969747391
+          ],
+          "normal_dip": [
+            0.5246451159856069,
+            0.44451024621345125,
+            0.7260565703054452
+          ],
+          "source_skin_position_m": [
+            0.0022955292230213285,
+            0.006961696583353924,
+            0.026067062063084484
+          ],
+          "source_normal": [
+            0.5255818253728567,
+            0.4626360312062946,
+            0.7139549337790337
+          ],
+          "normal_transfer_m": 0.0007907150506916114,
+          "target_triangle_index": 3047,
+          "position_finger_longitudinal_lateral_m": [
+            0.005987827635615508,
+            0.006272141992242959
+          ],
+          "position_sensor_plane_uv_m": [
+            0.006272141992242959,
+            0.005987827635615508
+          ]
+        },
+        {
+          "official_sensor_id": 7,
+          "official_point_id": "right_index_fingertip_7_link",
+          "skin_position_dip_m": [
+            0.006383051943944806,
+            -0.004866195212035788,
+            0.022858187226997503
+          ],
+          "normal_dip": [
+            0.8116532725056345,
+            -0.3351525378745772,
+            0.4784263178245156
+          ],
+          "source_skin_position_m": [
+            0.0055583345756922,
+            -0.004519406526959313,
+            0.02235785371539903
+          ],
+          "source_normal": [
+            0.8045526308090254,
+            -0.3383095344581387,
+            0.48810011591167807
+          ],
+          "normal_transfer_m": 0.0010250632919108138,
+          "target_triangle_index": 2522,
+          "position_finger_longitudinal_lateral_m": [
+            0.0006829674033142246,
+            -0.005815878039028771
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.005815878039028771,
+            0.0006829674033142246
+          ]
+        },
+        {
+          "official_sensor_id": 8,
+          "official_point_id": "right_index_fingertip_8_link",
+          "skin_position_dip_m": [
+            0.007530690312288316,
+            0.0009633251681011786,
+            0.02256347438921587
+          ],
+          "normal_dip": [
+            0.9135504059719712,
+            -0.016766436404018755,
+            0.4063798006283734
+          ],
+          "source_skin_position_m": [
+            0.006479373103277158,
+            0.0009836570919026927,
+            0.022054563560797907
+          ],
+          "source_normal": [
+            0.8999527611580924,
+            -0.017404614713801645,
+            0.43563988232322054
+          ],
+          "normal_transfer_m": 0.0011681915478077814,
+          "target_triangle_index": 2586,
+          "position_finger_longitudinal_lateral_m": [
+            -8.118757855473798e-05,
+            4.3021129616922535e-05
+          ],
+          "position_sensor_plane_uv_m": [
+            4.3021129616922535e-05,
+            -8.118757855473798e-05
+          ]
+        },
+        {
+          "official_sensor_id": 9,
+          "official_point_id": "right_index_fingertip_9_link",
+          "skin_position_dip_m": [
+            0.007055188590078388,
+            0.006860117412995885,
+            0.022136969970657554
+          ],
+          "normal_dip": [
+            0.852499331679552,
+            0.291001516845061,
+            0.4342384214688868
+          ],
+          "source_skin_position_m": [
+            0.006193720213769439,
+            0.006551437145337562,
+            0.02167741326787706
+          ],
+          "source_normal": [
+            0.841266625973777,
+            0.3014416018266811,
+            0.44877992904191
+          ],
+          "normal_transfer_m": 0.0010240134931203142,
+          "target_triangle_index": 2544,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0001146961272546259,
+            0.005924491788560942
+          ],
+          "position_sensor_plane_uv_m": [
+            0.005924491788560942,
+            -0.0001146961272546259
+          ]
+        },
+        {
+          "official_sensor_id": 10,
+          "official_point_id": "right_index_fingertip_10_link",
+          "skin_position_dip_m": [
+            -0.001668525845817938,
+            0.010887711845038107,
+            0.021321509298891317
+          ],
+          "normal_dip": [
+            -0.004171539118169799,
+            0.9970854396602321,
+            0.0761788965458754
+          ],
+          "source_skin_position_m": [
+            -0.0016669813153032571,
+            0.010917368940761896,
+            0.021326638222841143
+          ],
+          "source_normal": [
+            0.051250420468526355,
+            0.9840780815092156,
+            0.17018732001809375
+          ],
+          "normal_transfer_m": -3.0136933522902468e-05,
+          "target_triangle_index": 2843,
+          "position_finger_longitudinal_lateral_m": [
+            0.0037730464020160116,
+            0.009710451104311018
+          ],
+          "position_sensor_plane_uv_m": [
+            0.009710451104311018,
+            0.0037730464020160116
+          ]
+        },
+        {
+          "official_sensor_id": 11,
+          "official_point_id": "right_index_fingertip_11_link",
+          "skin_position_dip_m": [
+            0.008553049604713469,
+            -0.00559866468590899,
+            0.016115015768833944
+          ],
+          "normal_dip": [
+            0.9533770951298413,
+            -0.28460078381374465,
+            0.10037185030867907
+          ],
+          "source_skin_position_m": [
+            0.0076510021234408926,
+            -0.005343947791778776,
+            0.015970350271363676
+          ],
+          "source_normal": [
+            0.9511065793259919,
+            -0.26857002419756476,
+            0.15253333034235583
+          ],
+          "normal_transfer_m": 0.0009484189268376402,
+          "target_triangle_index": 2731,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0062169110331166694,
+            -0.006488343561884604
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.006488343561884604,
+            -0.0062169110331166694
+          ]
+        },
+        {
+          "official_sensor_id": 12,
+          "official_point_id": "right_index_fingertip_12_link",
+          "skin_position_dip_m": [
+            0.009144283672113705,
+            0.0005290221746018718,
+            0.01721942223770863
+          ],
+          "normal_dip": [
+            0.9863727550540213,
+            -0.05195930385677948,
+            0.15610579371009378
+          ],
+          "source_skin_position_m": [
+            0.00813879573361903,
+            0.0005764078359508998,
+            0.016978032459754266
+          ],
+          "source_normal": [
+            0.9713520014021138,
+            -0.04577693598000826,
+            0.23319468584080116
+          ],
+          "normal_transfer_m": 0.0010351427052636799,
+          "target_triangle_index": 2701,
+          "position_finger_longitudinal_lateral_m": [
+            -0.005492252522848949,
+            -0.00034670520145171804
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.00034670520145171804,
+            -0.005492252522848949
+          ]
+        },
+        {
+          "official_sensor_id": 13,
+          "official_point_id": "right_index_fingertip_13_link",
+          "skin_position_dip_m": [
+            0.009248184692396107,
+            0.006511841486265734,
+            0.015370674392022478
+          ],
+          "normal_dip": [
+            0.9801676203870879,
+            0.18502172645953263,
+            0.07098166441164297
+          ],
+          "source_skin_position_m": [
+            0.008321924110523259,
+            0.006346215885714379,
+            0.015251829596489491
+          ],
+          "source_normal": [
+            0.9766277864777666,
+            0.17463181184225934,
+            0.12530721037605042
+          ],
+          "normal_transfer_m": 0.0009484274302837845,
+          "target_triangle_index": 2768,
+          "position_finger_longitudinal_lateral_m": [
+            -0.007040783763042991,
+            0.005636707264309124
+          ],
+          "position_sensor_plane_uv_m": [
+            0.005636707264309124,
+            -0.007040783763042991
+          ]
+        },
+        {
+          "official_sensor_id": 14,
+          "official_point_id": "right_index_fingertip_14_link",
+          "skin_position_dip_m": [
+            0.00018726671430750326,
+            0.01110391596615734,
+            0.015817767242392314
+          ],
+          "normal_dip": [
+            0.03922409555593722,
+            0.999165839135022,
+            0.011362052342159
+          ],
+          "source_skin_position_m": [
+            0.00018798652713355752,
+            0.01111358673474945,
+            0.015817946314501313
+          ],
+          "source_normal": [
+            0.07421383293385156,
+            0.9970714311537257,
+            0.018462615695713495
+          ],
+          "normal_transfer_m": -9.699173288837449e-06,
+          "target_triangle_index": 3123,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0018908971777332798,
+            0.009977651671496373
+          ],
+          "position_sensor_plane_uv_m": [
+            0.009977651671496373,
+            -0.0018908971777332798
+          ]
+        },
+        {
+          "official_sensor_id": 15,
+          "official_point_id": "right_index_fingertip_15_link",
+          "skin_position_dip_m": [
+            0.00782235179595884,
+            -0.00544136218195864,
+            0.00958064264125561
+          ],
+          "normal_dip": [
+            0.7564403675175951,
+            -0.11956880942447426,
+            -0.643040644285149
+          ],
+          "source_skin_position_m": [
+            0.007156491539732282,
+            -0.005333022438391344,
+            0.010063624265612414
+          ],
+          "source_normal": [
+            0.8025450189934388,
+            -0.13057923302359764,
+            -0.5821258939368615
+          ],
+          "normal_transfer_m": 0.0008296858624350923,
+          "target_triangle_index": 2061,
+          "position_finger_longitudinal_lateral_m": [
+            -0.011420307894031582,
+            -0.006351212189692436
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.006351212189692436,
+            -0.011420307894031582
+          ]
+        },
+        {
+          "official_sensor_id": 16,
+          "official_point_id": "right_index_fingertip_16_link",
+          "skin_position_dip_m": [
+            0.009558762438175045,
+            0.0002957947757282772,
+            0.013698726464171682
+          ],
+          "normal_dip": [
+            0.9947549971987732,
+            -0.05038985911478002,
+            0.08901324421939251
+          ],
+          "source_skin_position_m": [
+            0.008687439987364935,
+            0.0003369090698396235,
+            0.013593736612223711
+          ],
+          "source_normal": [
+            0.9917309431245536,
+            -0.046795899310336744,
+            0.11949845294823003
+          ],
+          "normal_transfer_m": 0.000878587541158004,
+          "target_triangle_index": 2427,
+          "position_finger_longitudinal_lateral_m": [
+            -0.008719768339513975,
+            -0.0005684362356617131
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.0005684362356617131,
+            -0.008719768339513975
+          ]
+        },
+        {
+          "official_sensor_id": 17,
+          "official_point_id": "right_index_fingertip_17_link",
+          "skin_position_dip_m": [
+            0.008493051896245355,
+            0.005573126159890813,
+            0.00893508610313648
+          ],
+          "normal_dip": [
+            0.7717657591058854,
+            -0.040881172600255505,
+            -0.6345914770925815
+          ],
+          "source_skin_position_m": [
+            0.007801921671152736,
+            0.005608437597825061,
+            0.009404060391247526
+          ],
+          "source_normal": [
+            0.8267410975590271,
+            -0.042240110321084344,
+            -0.5609945906040072
+          ],
+          "normal_transfer_m": 0.0008359693586458916,
+          "target_triangle_index": 2193,
+          "position_finger_longitudinal_lateral_m": [
+            -0.012162730878195296,
+            0.004677563490185906
+          ],
+          "position_sensor_plane_uv_m": [
+            0.004677563490185906,
+            -0.012162730878195296
+          ]
+        },
+        {
+          "official_sensor_id": 18,
+          "official_point_id": "right_index_fingertip_18_link",
+          "skin_position_dip_m": [
+            8.803974766481545e-05,
+            0.011016512667283575,
+            0.012508315181355945
+          ],
+          "normal_dip": [
+            0.015854647836264033,
+            0.9985640597329449,
+            -0.051170780252482444
+          ],
+          "source_skin_position_m": [
+            8.972048648348604e-05,
+            0.011051367072887848,
+            0.012507128278706953
+          ],
+          "source_normal": [
+            0.048137897529538225,
+            0.99826206593988,
+            -0.03399397780310774
+          ],
+          "normal_transfer_m": -3.4915085720959275e-05,
+          "target_triangle_index": 3126,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0046691955734469645,
+            0.009887550387962433
+          ],
+          "position_sensor_plane_uv_m": [
+            0.009887550387962433,
+            -0.0046691955734469645
+          ]
+        },
+        {
+          "official_sensor_id": 19,
+          "official_point_id": "right_index_fingertip_19_link",
+          "skin_position_dip_m": [
+            -0.0027555040619584876,
+            -0.0079563089679502,
+            0.02243138017544725
+          ],
+          "normal_dip": [
+            -0.1151903163296111,
+            -0.9702792745596057,
+            0.21281287645245955
+          ],
+          "source_skin_position_m": [
+            -0.0027575559677932397,
+            -0.007988103161429595,
+            0.022440502509877447
+          ],
+          "source_normal": [
+            -0.061915205932570834,
+            -0.9593734777671127,
+            0.27526176165853944
+          ],
+          "normal_transfer_m": -3.3140579989135486e-05,
+          "target_triangle_index": 2884,
+          "position_finger_longitudinal_lateral_m": [
+            0.005016464549421988,
+            -0.00915634836010835
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.00915634836010835,
+            0.005016464549421988
+          ]
+        },
+        {
+          "official_sensor_id": 20,
+          "official_point_id": "right_index_fingertip_20_link",
+          "skin_position_dip_m": [
+            -0.0009739024263876354,
+            -0.009045507843251034,
+            0.017021438581623506
+          ],
+          "normal_dip": [
+            -0.07659817724376822,
+            -0.9894153189597503,
+            0.12324790404184617
+          ],
+          "source_skin_position_m": [
+            -0.0009743064435454949,
+            -0.00905521559111206,
+            0.0170227193843
+          ],
+          "source_normal": [
+            -0.0412253705360219,
+            -0.9905656105335168,
+            0.13069139241942737
+          ],
+          "normal_transfer_m": -9.800206829104326e-06,
+          "target_triangle_index": 3072,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0005474604723376317,
+            -0.010196098249335381
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.010196098249335381,
+            -0.0005474604723376317
+          ]
+        },
+        {
+          "official_sensor_id": 21,
+          "official_point_id": "right_index_fingertip_21_link",
+          "skin_position_dip_m": [
+            -0.0011469642440392637,
+            -0.009342412879480202,
+            0.013736399506357086
+          ],
+          "normal_dip": [
+            -0.09807239233389478,
+            -0.9924398999007328,
+            0.07378923327240945
+          ],
+          "source_skin_position_m": [
+            -0.0011504525716654682,
+            -0.009382661703085694,
+            0.013739700606848843
+          ],
+          "source_normal": [
+            -0.08605855681717617,
+            -0.9929559503120865,
+            0.08143958213526381
+          ],
+          "normal_transfer_m": -4.0534349577986894e-05,
+          "target_triangle_index": 3069,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0032695704913330427,
+            -0.010497654111867991
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.010497654111867991,
+            -0.0032695704913330427
+          ]
+        }
+      ],
+      "max_normal_transfer_m": 0.0011681915478077814,
+      "mean_normal_transfer_m": 0.0006214180068586205
+    },
+    "middle": {
+      "source_link": "right_middle_DIP_link",
+      "target_link": "right_middle_DIP_Link",
+      "target_mesh": "assets/urdf/Tianji_Revo3/meshes/right_hand_right_middle_DIP_Link.STL",
+      "target_mesh_sha256": "48f25a0c8992909af1db838517a1fe5604a5c1068dfbadeaf4afa7b9c6c212fa",
+      "graph_origin_dip_m": [
+        0.003270961792971753,
+        0.0003341357947645852,
+        0.020085045771464406
+      ],
+      "graph_basis_dip": [
+        [
+          -0.515186958520269,
+          0.007182305761776224,
+          0.8570477304412976
+        ],
+        [
+          0.01393980919440895,
+          0.9999028361394038,
+          0.0
+        ]
+      ],
+      "sensor_plane_from_finger_xy": [
+        [
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          0.0
+        ]
+      ],
+      "sensors": [
+        {
+          "official_sensor_id": 1,
+          "official_point_id": "right_middle_fingertip_1_link",
+          "skin_position_dip_m": [
+            -0.002510332538253928,
+            -0.004388671992931714,
+            0.02931715832701703
+          ],
+          "normal_dip": [
+            0.13880326545347796,
+            -0.3750863010167191,
+            0.9165390991600121
+          ],
+          "source_skin_position_m": [
+            -0.002620883008491613,
+            -0.004206004774339307,
+            0.028912951102091328
+          ],
+          "source_normal": [
+            0.2418334306969779,
+            -0.39959160782491115,
+            0.8842189427699636
+          ],
+          "normal_transfer_m": 0.0004571347721407737,
+          "target_triangle_index": 2871,
+          "position_finger_longitudinal_lateral_m": [
+            0.010856887906144284,
+            -0.0048029390413327966
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.0048029390413327966,
+            0.010856887906144284
+          ]
+        },
+        {
+          "official_sensor_id": 2,
+          "official_point_id": "right_middle_fingertip_2_link",
+          "skin_position_dip_m": [
+            -0.0020484800608948943,
+            0.0005578872129038829,
+            0.03025201897583016
+          ],
+          "normal_dip": [
+            0.2401052201313282,
+            -0.031533949253787746,
+            0.9702345558215013
+          ],
+          "source_skin_position_m": [
+            -0.0021997043514784785,
+            0.0005738230249739615,
+            0.02967968503820151
+          ],
+          "source_normal": [
+            0.25536452366570894,
+            -0.026909969574316638,
+            0.9664702859325242
+          ],
+          "normal_transfer_m": 0.0005921898954983586,
+          "target_triangle_index": 2809,
+          "position_finger_longitudinal_lateral_m": [
+            0.011455695431077842,
+            0.0001495776731240433
+          ],
+          "position_sensor_plane_uv_m": [
+            0.0001495776731240433,
+            0.011455695431077842
+          ]
+        },
+        {
+          "official_sensor_id": 3,
+          "official_point_id": "right_middle_fingertip_3_link",
+          "skin_position_dip_m": [
+            -0.0023535397491327814,
+            0.005682929608393029,
+            0.029114107929696972
+          ],
+          "normal_dip": [
+            0.15373309179793251,
+            0.4067361466494686,
+            0.9005175420251348
+          ],
+          "source_skin_position_m": [
+            -0.0024357895832413847,
+            0.005480588673778947,
+            0.028714953704875257
+          ],
+          "source_normal": [
+            0.18076625359453533,
+            0.4446989236562909,
+            0.8772493538671502
+          ],
+          "normal_transfer_m": 0.0004550065760232685,
+          "target_triangle_index": 2856,
+          "position_finger_longitudinal_lateral_m": [
+            0.0106744237460222,
+            0.005269869625861383
+          ],
+          "position_sensor_plane_uv_m": [
+            0.005269869625861383,
+            0.0106744237460222
+          ]
+        },
+        {
+          "official_sensor_id": 4,
+          "official_point_id": "right_middle_fingertip_4_link",
+          "skin_position_dip_m": [
+            0.0022840665380878793,
+            -0.0053319935539719475,
+            0.027079708071884888
+          ],
+          "normal_dip": [
+            0.4901816610655522,
+            -0.42325320724706456,
+            0.7619571259001975
+          ],
+          "source_skin_position_m": [
+            0.0019169073548939888,
+            -0.005004855331393929,
+            0.026520947502821357
+          ],
+          "source_normal": [
+            0.49326961201971553,
+            -0.4395024052623603,
+            0.7506815074494105
+          ],
+          "normal_transfer_m": 0.0007443377298077214,
+          "target_triangle_index": 3028,
+          "position_finger_longitudinal_lateral_m": [
+            0.006462499141051989,
+            -0.00567933593728232
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.00567933593728232,
+            0.006462499141051989
+          ]
+        },
+        {
+          "official_sensor_id": 5,
+          "official_point_id": "right_middle_fingertip_5_link",
+          "skin_position_dip_m": [
+            0.0034537244524055636,
+            0.0004167407243197728,
+            0.02775693233220691
+          ],
+          "normal_dip": [
+            0.6259124318289988,
+            -0.029759954759161794,
+            0.7793253317932386
+          ],
+          "source_skin_position_m": [
+            0.0028615491089614953,
+            0.0004401435237018393,
+            0.02701389310582722
+          ],
+          "source_normal": [
+            0.623057195939252,
+            -0.024623251747219115,
+            0.7817886070170821
+          ],
+          "normal_transfer_m": 0.0009504349637618267,
+          "target_triangle_index": 2977,
+          "position_finger_longitudinal_lateral_m": [
+            0.00648160932030417,
+            8.514457994169781e-05
+          ],
+          "position_sensor_plane_uv_m": [
+            8.514457994169781e-05,
+            0.00648160932030417
+          ]
+        },
+        {
+          "official_sensor_id": 6,
+          "official_point_id": "right_middle_fingertip_6_link",
+          "skin_position_dip_m": [
+            0.0024928754984736698,
+            0.006308553373587054,
+            0.02687063701043093
+          ],
+          "normal_dip": [
+            0.5067020326837393,
+            0.43419319488234503,
+            0.744801530336793
+          ],
+          "source_skin_position_m": [
+            0.0021136628026192776,
+            0.005971887432204882,
+            0.02632670289038125
+          ],
+          "source_normal": [
+            0.5099365717262216,
+            0.4527229120813139,
+            0.731441493007283
+          ],
+          "normal_transfer_m": 0.0007436467923269223,
+          "target_triangle_index": 3047,
+          "position_finger_longitudinal_lateral_m": [
+            0.006259345576387019,
+            0.005962990706863609
+          ],
+          "position_sensor_plane_uv_m": [
+            0.005962990706863609,
+            0.006259345576387019
+          ]
+        },
+        {
+          "official_sensor_id": 7,
+          "official_point_id": "right_middle_fingertip_7_link",
+          "skin_position_dip_m": [
+            0.006585759232591744,
+            -0.005530051594443938,
+            0.022599104268671476
+          ],
+          "normal_dip": [
+            0.823499235371834,
+            -0.3231856049958475,
+            0.46626180849976656
+          ],
+          "source_skin_position_m": [
+            0.005798190530402073,
+            -0.00521526771418967,
+            0.02214442810214795
+          ],
+          "source_normal": [
+            0.81839565108377,
+            -0.3271051248165578,
+            0.472473063365433
+          ],
+          "normal_transfer_m": 0.0009623324624791494,
+          "target_triangle_index": 2522,
+          "position_finger_longitudinal_lateral_m": [
+            0.00040480933132573324,
+            -0.00581740995829611
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.00581740995829611,
+            0.00040480933132573324
+          ]
+        },
+        {
+          "official_sensor_id": 8,
+          "official_point_id": "right_middle_fingertip_8_link",
+          "skin_position_dip_m": [
+            0.007497871902060416,
+            0.00032566055052972133,
+            0.022540780594889835
+          ],
+          "normal_dip": [
+            0.9132062176659824,
+            0.0015330495669742133,
+            0.40749485122540563
+          ],
+          "source_skin_position_m": [
+            0.006508565668309492,
+            0.0003266754423049741,
+            0.02206547989526736
+          ],
+          "source_normal": [
+            0.9013684578007675,
+            -0.0009246797433246516,
+            0.4330520156392743
+          ],
+          "normal_transfer_m": 0.0010975602986648921,
+          "target_triangle_index": 2586,
+          "position_finger_longitudinal_lateral_m": [
+            -7.302787785304165e-05,
+            5.044789965519976e-05
+          ],
+          "position_sensor_plane_uv_m": [
+            5.044789965519976e-05,
+            -7.302787785304165e-05
+          ]
+        },
+        {
+          "official_sensor_id": 9,
+          "official_point_id": "right_middle_fingertip_9_link",
+          "skin_position_dip_m": [
+            0.006808409886931679,
+            0.006192560403256192,
+            0.022358708395898846
+          ],
+          "normal_dip": [
+            0.8404123184549037,
+            0.30535279128723486,
+            0.4477351983509314
+          ],
+          "source_skin_position_m": [
+            0.006010411032474866,
+            0.005890296388827609,
+            0.021917416927237865
+          ],
+          "source_normal": [
+            0.830661410494713,
+            0.31463585588471477,
+            0.4593537844696908
+          ],
+          "normal_transfer_m": 0.0009606788570827582,
+          "target_triangle_index": 2544,
+          "position_finger_longitudinal_lateral_m": [
+            0.0001682672644307061,
+            0.005907166732804561
+          ],
+          "position_sensor_plane_uv_m": [
+            0.005907166732804561,
+            0.0001682672644307061
+          ]
+        },
+        {
+          "official_sensor_id": 10,
+          "official_point_id": "right_middle_fingertip_10_link",
+          "skin_position_dip_m": [
+            -0.002011896450537716,
+            0.00993903789469361,
+            0.021753624937016956
+          ],
+          "normal_dip": [
+            -0.04234554400311372,
+            0.9922572643810506,
+            0.11675776713398638
+          ],
+          "source_skin_position_m": [
+            -0.0020115232079968787,
+            0.009964394699966097,
+            0.021759080173882006
+          ],
+          "source_normal": [
+            0.014388869911828936,
+            0.9775299772282456,
+            0.2103047884447855
+          ],
+          "normal_transfer_m": -2.593967025378093e-05,
+          "target_triangle_index": 2843,
+          "position_finger_longitudinal_lateral_m": [
+            0.004220697001359438,
+            0.009530326814644715
+          ],
+          "position_sensor_plane_uv_m": [
+            0.009530326814644715,
+            0.004220697001359438
+          ]
+        },
+        {
+          "official_sensor_id": 11,
+          "official_point_id": "right_middle_fingertip_11_link",
+          "skin_position_dip_m": [
+            0.008755518092037687,
+            -0.005909528609803295,
+            0.015849436966839207
+          ],
+          "normal_dip": [
+            0.9634819561568843,
+            -0.251866769544725,
+            0.09091562329549399
+          ],
+          "source_skin_position_m": [
+            0.007900020927758863,
+            -0.005697528887409837,
+            0.015724996838174132
+          ],
+          "source_normal": [
+            0.9611086335657975,
+            -0.23817117345756364,
+            0.13980231263871454
+          ],
+          "normal_transfer_m": 0.0008901149510069991,
+          "target_triangle_index": 2731,
+          "position_finger_longitudinal_lateral_m": [
+            -0.00650053469841769,
+            -0.006166604077705092
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.006166604077705092,
+            -0.00650053469841769
+          ]
+        },
+        {
+          "official_sensor_id": 12,
+          "official_point_id": "right_middle_fingertip_12_link",
+          "skin_position_dip_m": [
+            0.009112004074593932,
+            0.00017318162305671482,
+            0.017196891286681906
+          ],
+          "normal_dip": [
+            0.9875160620830034,
+            -0.020605262407869952,
+            0.15616481770610433
+          ],
+          "source_skin_position_m": [
+            0.008165841387003376,
+            0.00019092842685923886,
+            0.016973755766493653
+          ],
+          "source_normal": [
+            0.9731381561467606,
+            -0.018252772125125338,
+            0.22949720120522452
+          ],
+          "normal_transfer_m": 0.0009722799189551698,
+          "target_triangle_index": 2701,
+          "position_finger_longitudinal_lateral_m": [
+            -0.005485671076078758,
+            -7.95155178768799e-05
+          ],
+          "position_sensor_plane_uv_m": [
+            -7.95155178768799e-05,
+            -0.005485671076078758
+          ]
+        },
+        {
+          "official_sensor_id": 13,
+          "official_point_id": "right_middle_fingertip_13_link",
+          "skin_position_dip_m": [
+            0.00898723858846809,
+            0.00621304884980554,
+            0.015601635652649352
+          ],
+          "normal_dip": [
+            0.9723223237654772,
+            0.21924218079346736,
+            0.08075992117521635
+          ],
+          "source_skin_position_m": [
+            0.008124106075513653,
+            0.00602930520591901,
+            0.01548527181503917
+          ],
+          "source_normal": [
+            0.9696893973357996,
+            0.20642747275819376,
+            0.13072938149168636
+          ],
+          "normal_transfer_m": 0.0008901123548693787,
+          "target_triangle_index": 2768,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0067452235721915344,
+            0.005958025644984064
+          ],
+          "position_sensor_plane_uv_m": [
+            0.005958025644984064,
+            -0.0067452235721915344
+          ]
+        },
+        {
+          "official_sensor_id": 14,
+          "official_point_id": "right_middle_fingertip_14_link",
+          "skin_position_dip_m": [
+            -0.00018348059876290097,
+            0.01044769562808667,
+            0.01625946708304699
+          ],
+          "normal_dip": [
+            0.0009894426695883,
+            0.998637122216338,
+            0.052181597663107426
+          ],
+          "source_skin_position_m": [
+            -0.00018316723809130506,
+            0.010456295844498434,
+            0.01625997748352845
+          ],
+          "source_normal": [
+            0.036348337425996635,
+            0.9975839229579604,
+            0.059204011875646605
+          ],
+          "normal_transfer_m": -8.621045521927852e-06,
+          "target_triangle_index": 3123,
+          "position_finger_longitudinal_lateral_m": [
+            -0.001426381184288545,
+            0.010064422892990449
+          ],
+          "position_sensor_plane_uv_m": [
+            0.010064422892990449,
+            -0.001426381184288545
+          ]
+        },
+        {
+          "official_sensor_id": 15,
+          "official_point_id": "right_middle_fingertip_15_link",
+          "skin_position_dip_m": [
+            0.008014393454861293,
+            -0.00552310467542865,
+            0.009365585652313008
+          ],
+          "normal_dip": [
+            0.7609598735805627,
+            -0.0642562796043294,
+            -0.6456091707307636
+          ],
+          "source_skin_position_m": [
+            0.007386382586589864,
+            -0.005463819615154759,
+            0.009824536997870142
+          ],
+          "source_normal": [
+            0.8050437594308236,
+            -0.07599720038658381,
+            -0.5883272651636057
+          ],
+          "normal_transfer_m": 0.0007800953189369978,
+          "target_triangle_index": 2061,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0116729115894895,
+            -0.005790548825803252
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.005790548825803252,
+            -0.0116729115894895
+          ]
+        },
+        {
+          "official_sensor_id": 16,
+          "official_point_id": "right_middle_fingertip_16_link",
+          "skin_position_dip_m": [
+            0.009533731388611104,
+            9.969147892829079e-05,
+            0.013677370072076957
+          ],
+          "normal_dip": [
+            0.9958843960218169,
+            -0.015981440769759773,
+            0.08921246163616206
+          ],
+          "source_skin_position_m": [
+            0.00871225089444199,
+            0.00011114196836581151,
+            0.013581572036382161
+          ],
+          "source_normal": [
+            0.9931737097704244,
+            -0.013843694590523493,
+            0.11582026740142314
+          ],
+          "normal_transfer_m": 0.0008271267010873673,
+          "target_triangle_index": 2427,
+          "position_finger_longitudinal_lateral_m": [
+            -0.008719864986214965,
+            -0.00014711972312971466
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.00014711972312971466,
+            -0.008719864986214965
+          ]
+        },
+        {
+          "official_sensor_id": 17,
+          "official_point_id": "right_middle_fingertip_17_link",
+          "skin_position_dip_m": [
+            0.008262913981719662,
+            0.005521780688143899,
+            0.009169928727047664
+          ],
+          "normal_dip": [
+            0.7732584041039631,
+            0.014548744610975804,
+            -0.6339241078495412
+          ],
+          "source_skin_position_m": [
+            0.00761360373736006,
+            0.00551213517935353,
+            0.009613039205789237
+          ],
+          "source_normal": [
+            0.8259288833838337,
+            0.012269180063154157,
+            -0.5636407959089825
+          ],
+          "normal_transfer_m": 0.0007861575704912705,
+          "target_triangle_index": 2193,
+          "position_finger_longitudinal_lateral_m": [
+            -0.01188930570381036,
+            0.005256727702792829
+          ],
+          "position_sensor_plane_uv_m": [
+            0.005256727702792829,
+            -0.01188930570381036
+          ]
+        },
+        {
+          "official_sensor_id": 18,
+          "official_point_id": "right_middle_fingertip_18_link",
+          "skin_position_dip_m": [
+            -0.0002900252792045477,
+            0.01049312786137701,
+            0.012949336044284054
+          ],
+          "normal_dip": [
+            -0.022291211289870272,
+            0.9996976489378969,
+            -0.010378468445367455
+          ],
+          "source_skin_position_m": [
+            -0.00028969531430883544,
+            0.010525870435776328,
+            0.012949561459741188
+          ],
+          "source_normal": [
+            0.010076798476601475,
+            0.9999255318201489,
+            0.006883963005022156
+          ],
+          "normal_transfer_m": -3.274501286082504e-05,
+          "target_triangle_index": 3126,
+          "position_finger_longitudinal_lateral_m": [
+            -0.004208104740469436,
+            0.010108365499393571
+          ],
+          "position_sensor_plane_uv_m": [
+            0.010108365499393571,
+            -0.004208104740469436
+          ]
+        },
+        {
+          "official_sensor_id": 19,
+          "official_point_id": "right_middle_fingertip_19_link",
+          "skin_position_dip_m": [
+            -0.002378932915495803,
+            -0.008970180195412892,
+            0.02209177726134831
+          ],
+          "normal_dip": [
+            -0.07817936133046907,
+            -0.9818483318850486,
+            0.1728057887818216
+          ],
+          "source_skin_position_m": [
+            -0.002379651632599183,
+            -0.008998625791855765,
+            0.022098681412785315
+          ],
+          "source_normal": [
+            -0.024546099806107006,
+            -0.9714927417858341,
+            0.23579512641645345
+          ],
+          "normal_transfer_m": -2.928029744265904e-05,
+          "target_triangle_index": 2884,
+          "position_finger_longitudinal_lateral_m": [
+            0.0045637902974796085,
+            -0.009382170401120203
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.009382170401120203,
+            0.0045637902974796085
+          ]
+        },
+        {
+          "official_sensor_id": 20,
+          "official_point_id": "right_middle_fingertip_20_link",
+          "skin_position_dip_m": [
+            -0.0005746301941453557,
+            -0.009765964035781623,
+            0.016637964678193496
+          ],
+          "normal_dip": [
+            -0.03881378107375655,
+            -0.9958245148002947,
+            0.08262581994459342
+          ],
+          "source_skin_position_m": [
+            -0.0005746572804579304,
+            -0.009774529144364781,
+            0.016638738999551678
+          ],
+          "source_normal": [
+            -0.003149541585154939,
+            -0.9959334844726763,
+            0.09003651977901315
+          ],
+          "normal_transfer_m": -8.60008094586047e-06,
+          "target_triangle_index": 3072,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0010456561932896062,
+            -0.010152725284394225
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.010152725284394225,
+            -0.0010456561932896062
+          ]
+        },
+        {
+          "official_sensor_id": 21,
+          "official_point_id": "right_middle_fingertip_21_link",
+          "skin_position_dip_m": [
+            -0.0007469916520079601,
+            -0.009935549549251044,
+            0.013343786932727584
+          ],
+          "normal_dip": [
+            -0.06011827816147943,
+            -0.9976444644187189,
+            0.033035060853382946
+          ],
+          "source_skin_position_m": [
+            -0.0007488351959530331,
+            -0.009973868029890316,
+            0.013345353552688594
+          ],
+          "source_normal": [
+            -0.048015487596626466,
+            -0.9980128419361936,
+            0.04080294451752618
+          ],
+          "normal_transfer_m": -3.8394777130253905e-05,
+          "target_triangle_index": 3069,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0037813433934795466,
+            -0.01032469700611553
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.01032469700611553,
+            -0.0037813433934795466
+          ]
+        }
+      ],
+      "max_normal_transfer_m": 0.0010975602986648921,
+      "mean_normal_transfer_m": 0.0005834661927280075
+    },
+    "ring": {
+      "source_link": "right_ring_DIP_link",
+      "target_link": "right_ring_DIP_Link",
+      "target_mesh": "assets/urdf/Tianji_Revo3/meshes/right_hand_right_ring_DIP_Link.STL",
+      "target_mesh_sha256": "f09b2b654f0ce9c206e33660cdf8adcd41410fe33dd76d6c374dd267a10a47f5",
+      "graph_origin_dip_m": [
+        0.0032571331790421263,
+        -0.00035706818466363306,
+        0.02009650649993567
+      ],
+      "graph_basis_dip": [
+        [
+          -0.5149879018100674,
+          0.00015111473377782059,
+          0.8571974324235937
+        ],
+        [
+          0.00029343354812987114,
+          0.9999999569483754,
+          -2.710505431213761e-20
+        ]
+      ],
+      "sensor_plane_from_finger_xy": [
+        [
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          0.0
+        ]
+      ],
+      "sensors": [
+        {
+          "official_sensor_id": 1,
+          "official_point_id": "right_ring_fingertip_1_link",
+          "skin_position_dip_m": [
+            -0.002198381477059197,
+            -0.005559567047299245,
+            0.029143416914851863
+          ],
+          "normal_dip": [
+            0.15374148609483207,
+            -0.406639751457111,
+            0.9005596415497706
+          ],
+          "source_skin_position_m": [
+            -0.002333553190401118,
+            -0.005377846284919129,
+            0.02871701735691043
+          ],
+          "source_normal": [
+            0.27996580119678416,
+            -0.3763775539720234,
+            0.8831529239187738
+          ],
+          "normal_transfer_m": 0.00048281508942912214,
+          "target_triangle_index": 2871,
+          "position_finger_longitudinal_lateral_m": [
+            0.010563726250841515,
+            -0.005204099469681998
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.005204099469681998,
+            0.010563726250841515
+          ]
+        },
+        {
+          "official_sensor_id": 2,
+          "official_point_id": "right_ring_fingertip_2_link",
+          "skin_position_dip_m": [
+            -0.0020914673091346654,
+            -0.0007588014607237082,
+            0.030259540737421556
+          ],
+          "normal_dip": [
+            0.24189068698473487,
+            -0.06195108021003732,
+            0.9683237884152504
+          ],
+          "source_skin_position_m": [
+            -0.002246674124433753,
+            -0.0007243777295553831,
+            0.02967287089170928
+          ],
+          "source_normal": [
+            0.2553463342550632,
+            -0.05663394064413401,
+            0.9651895390800804
+          ],
+          "normal_transfer_m": 0.0006078286408609754,
+          "target_triangle_index": 2809,
+          "position_finger_longitudinal_lateral_m": [
+            0.011466130689215384,
+            -0.0004033027175835799
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.0004033027175835799,
+            0.011466130689215384
+          ]
+        },
+        {
+          "official_sensor_id": 3,
+          "official_point_id": "right_ring_fingertip_3_link",
+          "skin_position_dip_m": [
+            -0.002593409669529237,
+            0.004398520432590509,
+            0.02932561657562954
+          ],
+          "normal_dip": [
+            0.13879227558238047,
+            0.37518340091430225,
+            0.9165010201396627
+          ],
+          "source_skin_position_m": [
+            -0.0026692724476211236,
+            0.0042051725180704165,
+            0.028908638291965605
+          ],
+          "source_normal": [
+            0.1628506150616687,
+            0.4150497462978539,
+            0.8951052369817324
+          ],
+          "normal_transfer_m": 0.00046584274835657647,
+          "target_triangle_index": 2856,
+          "position_finger_longitudinal_lateral_m": [
+            0.010924846885983018,
+            0.004753871666971784
+          ],
+          "position_sensor_plane_uv_m": [
+            0.004753871666971784,
+            0.010924846885983018
+          ]
+        },
+        {
+          "official_sensor_id": 4,
+          "official_point_id": "right_ring_fingertip_4_link",
+          "skin_position_dip_m": [
+            0.002471896005083042,
+            -0.006352525431345711,
+            0.02685948444772709
+          ],
+          "normal_dip": [
+            0.5065817585490949,
+            -0.43499814299989403,
+            0.7444135527325857
+          ],
+          "source_skin_position_m": [
+            0.0020829641545684003,
+            -0.006008164765219249,
+            0.026299177689490028
+          ],
+          "source_normal": [
+            0.5090295372455039,
+            -0.4506952832275373,
+            0.7333230474273108
+          ],
+          "normal_transfer_m": 0.0007640653872843148,
+          "target_triangle_index": 3028,
+          "position_finger_longitudinal_lateral_m": [
+            0.006200688975098938,
+            -0.005995687403497982
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.005995687403497982,
+            0.006200688975098938
+          ]
+        },
+        {
+          "official_sensor_id": 5,
+          "official_point_id": "right_ring_fingertip_5_link",
+          "skin_position_dip_m": [
+            0.0034257696583177106,
+            -0.0005877333799407065,
+            0.027778545695572067
+          ],
+          "normal_dip": [
+            0.6272005588202523,
+            -0.037647186671254634,
+            0.777947394334156
+          ],
+          "source_skin_position_m": [
+            0.002818378483538492,
+            -0.0005557708458312615,
+            0.027016286357511687
+          ],
+          "source_normal": [
+            0.6228474022703527,
+            -0.032775881782084924,
+            0.7816564814920173
+          ],
+          "normal_transfer_m": 0.000975184567785312,
+          "target_triangle_index": 2977,
+          "position_finger_longitudinal_lateral_m": [
+            0.006498143670736583,
+            -0.00023061570174610408
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.00023061570174610408,
+            0.006498143670736583
+          ]
+        },
+        {
+          "official_sensor_id": 6,
+          "official_point_id": "right_ring_fingertip_6_link",
+          "skin_position_dip_m": [
+            0.002235013778715094,
+            0.005302490966595559,
+            0.027127397748999
+          ],
+          "normal_dip": [
+            0.49033259862932976,
+            0.4224366798568577,
+            0.7623130552685842
+          ],
+          "source_skin_position_m": [
+            0.001860220564390073,
+            0.004966877577937057,
+            0.026553641528081012
+          ],
+          "source_normal": [
+            0.49115366776486363,
+            0.4398098484453091,
+            0.7518878718609816
+          ],
+          "normal_transfer_m": 0.0007630874793842536,
+          "target_triangle_index": 3047,
+          "position_finger_longitudinal_lateral_m": [
+            0.006554096294494825,
+            0.005659258983483725
+          ],
+          "position_sensor_plane_uv_m": [
+            0.005659258983483725,
+            0.006554096294494825
+          ]
+        },
+        {
+          "official_sensor_id": 7,
+          "official_point_id": "right_ring_fingertip_7_link",
+          "skin_position_dip_m": [
+            0.006793828381617514,
+            -0.006202316751308038,
+            0.022382782920195864
+          ],
+          "normal_dip": [
+            0.8356032603251035,
+            -0.3102812468821036,
+            0.4533130697071777
+          ],
+          "source_skin_position_m": [
+            0.005973392085743124,
+            -0.0058912152494691936,
+            0.02192728646155484
+          ],
+          "source_normal": [
+            0.8298772011558826,
+            -0.3146814017366912,
+            0.4607379367956471
+          ],
+          "normal_transfer_m": 0.0009886237321999648,
+          "target_triangle_index": 2522,
+          "position_finger_longitudinal_lateral_m": [
+            0.00013755173236060057,
+            -0.0058442105299750125
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.0058442105299750125,
+            0.00013755173236060057
+          ]
+        },
+        {
+          "official_sensor_id": 8,
+          "official_point_id": "right_ring_fingertip_8_link",
+          "skin_position_dip_m": [
+            0.007486233727812441,
+            -0.0003098474332490131,
+            0.02256647477221485
+          ],
+          "normal_dip": [
+            0.9127994891590596,
+            0.01975705527666437,
+            0.40792983631717183
+          ],
+          "source_skin_position_m": [
+            0.006471499468560504,
+            -0.0003276131205810825,
+            0.02207636256229048
+          ],
+          "source_normal": [
+            0.9003561838567056,
+            0.015763187557780188,
+            0.4348680996681736
+          ],
+          "normal_transfer_m": 0.0011270364745042225,
+          "target_triangle_index": 2586,
+          "position_finger_longitudinal_lateral_m": [
+            -6.067802123829574e-05,
+            4.846170936111357e-05
+          ],
+          "position_sensor_plane_uv_m": [
+            4.846170936111357e-05,
+            -6.067802123829574e-05
+          ]
+        },
+        {
+          "official_sensor_id": 9,
+          "official_point_id": "right_ring_fingertip_9_link",
+          "skin_position_dip_m": [
+            0.006568182483401883,
+            0.005537168128864548,
+            0.022621992628830075
+          ],
+          "normal_dip": [
+            0.8284881743132526,
+            0.31867663160957405,
+            0.4604916388915973
+          ],
+          "source_skin_position_m": [
+            0.005761199534412368,
+            0.00521435404476971,
+            0.022154296416725283
+          ],
+          "source_normal": [
+            0.8176114170891424,
+            0.3270657466599625,
+            0.47385606254140683
+          ],
+          "normal_transfer_m": 0.0009870005874704306,
+          "target_triangle_index": 2544,
+          "position_finger_longitudinal_lateral_m": [
+            0.0004605805972191138,
+            0.005895207632717143
+          ],
+          "position_sensor_plane_uv_m": [
+            0.005895207632717143,
+            0.0004605805972191138
+          ]
+        },
+        {
+          "official_sensor_id": 10,
+          "official_point_id": "right_ring_fingertip_10_link",
+          "skin_position_dip_m": [
+            -0.0024098093134563786,
+            0.008955341777947356,
+            0.022135656401247403
+          ],
+          "normal_dip": [
+            -0.08011478464560631,
+            0.9843178679346384,
+            0.1571621969361463
+          ],
+          "source_skin_position_m": [
+            -0.0024104592833642776,
+            0.00898248797644698,
+            0.022142669536828863
+          ],
+          "source_normal": [
+            -0.02317595507830496,
+            0.9679510840861368,
+            0.25006713883011655
+          ],
+          "normal_transfer_m": -2.8045010688998325e-05,
+          "target_triangle_index": 2843,
+          "position_finger_longitudinal_lateral_m": [
+            0.004667768125973692,
+            0.00931074669065399
+          ],
+          "position_sensor_plane_uv_m": [
+            0.00931074669065399,
+            0.004667768125973692
+          ]
+        },
+        {
+          "official_sensor_id": 11,
+          "official_point_id": "right_ring_fingertip_11_link",
+          "skin_position_dip_m": [
+            0.00898442257717167,
+            -0.006219251172095196,
+            0.015619729189729752
+          ],
+          "normal_dip": [
+            0.9724676856603431,
+            -0.2183952580608875,
+            0.0813025928426297
+          ],
+          "source_skin_position_m": [
+            0.008097885416861447,
+            -0.006030088410156509,
+            0.01549871034908637
+          ],
+          "source_normal": [
+            0.969384562181215,
+            -0.2068401296328712,
+            0.1323281201339731
+          ],
+          "normal_transfer_m": 0.0009145360828889448,
+          "target_triangle_index": 2731,
+          "position_finger_longitudinal_lateral_m": [
+            -0.006787852628263995,
+            -0.005860502156205802
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.005860502156205802,
+            -0.006787852628263995
+          ]
+        },
+        {
+          "official_sensor_id": 12,
+          "official_point_id": "right_ring_fingertip_12_link",
+          "skin_position_dip_m": [
+            0.009108806103061967,
+            -0.00018224623876950135,
+            0.017218046768449534
+          ],
+          "normal_dip": [
+            0.9877042421876187,
+            0.010757038236996466,
+            0.15596350885046759
+          ],
+          "source_skin_position_m": [
+            0.00813732746276544,
+            -0.00019175559297381767,
+            0.016987435002754014
+          ],
+          "source_normal": [
+            0.972918182886462,
+            0.009523445219612044,
+            0.23095348752520217
+          ],
+          "normal_transfer_m": 0.0009985203867958724,
+          "target_triangle_index": 2701,
+          "position_finger_longitudinal_lateral_m": [
+            -0.00548092263421257,
+            0.00017653901551635355
+          ],
+          "position_sensor_plane_uv_m": [
+            0.00017653901551635355,
+            -0.00548092263421257
+          ]
+        },
+        {
+          "official_sensor_id": 13,
+          "official_point_id": "right_ring_fingertip_13_link",
+          "skin_position_dip_m": [
+            0.008752499518414149,
+            0.005914143176274024,
+            0.01586772698890512
+          ],
+          "normal_dip": [
+            0.9633035902688272,
+            0.25273042316528854,
+            0.09040755599993701
+          ],
+          "source_skin_position_m": [
+            0.007873809635790012,
+            0.005696746796388336,
+            0.015738406254457743
+          ],
+          "source_normal": [
+            0.9609736120251481,
+            0.2377541707843968,
+            0.14143080027336405
+          ],
+          "normal_transfer_m": 0.0009143746213513531,
+          "target_triangle_index": 2768,
+          "position_finger_longitudinal_lateral_m": [
+            -0.006453998447496483,
+            0.006272823615795055
+          ],
+          "position_sensor_plane_uv_m": [
+            0.006272823615795055,
+            -0.006453998447496483
+          ]
+        },
+        {
+          "official_sensor_id": 14,
+          "official_point_id": "right_ring_fingertip_14_link",
+          "skin_position_dip_m": [
+            -0.0005972686037726371,
+            0.00975882290829608,
+            0.016671791218645492
+          ],
+          "normal_dip": [
+            -0.0371056604064734,
+            0.9949806316185348,
+            0.09293391560555923
+          ],
+          "source_skin_position_m": [
+            -0.0005972861172962802,
+            0.00976819691986099,
+            0.016672732989177735
+          ],
+          "source_normal": [
+            -0.001858944921168349,
+            0.9949894461415815,
+            0.09996272500611982
+          ],
+          "normal_transfer_m": -9.421217080503352e-06,
+          "target_triangle_index": 3123,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0009491581988495891,
+            0.010114759646663118
+          ],
+          "position_sensor_plane_uv_m": [
+            0.010114759646663118,
+            -0.0009491581988495891
+          ]
+        },
+        {
+          "official_sensor_id": 15,
+          "official_point_id": "right_ring_fingertip_15_link",
+          "skin_position_dip_m": [
+            0.00822796806984647,
+            -0.005592043941621648,
+            0.009139810416592167
+          ],
+          "normal_dip": [
+            0.7623546099381223,
+            -0.008723139187246291,
+            -0.6471007306044502
+          ],
+          "source_skin_position_m": [
+            0.007580988761686527,
+            -0.005575133306607655,
+            0.009611463356654637
+          ],
+          "source_normal": [
+            0.8078884718563304,
+            -0.021116451341280724,
+            -0.5889569700108782
+          ],
+          "normal_transfer_m": 0.0008008275036693388,
+          "target_triangle_index": 2061,
+          "position_finger_longitudinal_lateral_m": [
+            -0.011952762663115145,
+            -0.005233516921864628
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.005233516921864628,
+            -0.011952762663115145
+          ]
+        },
+        {
+          "official_sensor_id": 16,
+          "official_point_id": "right_ring_fingertip_16_link",
+          "skin_position_dip_m": [
+            0.009531990957697136,
+            -9.548117984977273e-05,
+            0.013695974378553095
+          ],
+          "normal_dip": [
+            0.9958376042374938,
+            0.01843016494623211,
+            0.0892625061634691
+          ],
+          "source_skin_position_m": [
+            0.008689433019448873,
+            -0.000111889152860754,
+            0.013596177072719845
+          ],
+          "source_normal": [
+            0.9928726278230106,
+            0.01933520122608091,
+            0.11760142394281112
+          ],
+          "normal_transfer_m": 0.0008486062709732156,
+          "target_triangle_index": 2427,
+          "position_finger_longitudinal_lateral_m": [
+            -0.008717956012529412,
+            0.0002634282473341159
+          ],
+          "position_sensor_plane_uv_m": [
+            0.0002634282473341159,
+            -0.008717956012529412
+          ]
+        },
+        {
+          "official_sensor_id": 17,
+          "official_point_id": "right_ring_fingertip_17_link",
+          "skin_position_dip_m": [
+            0.008054757436886977,
+            0.005454870309868621,
+            0.009396320841839651
+          ],
+          "normal_dip": [
+            0.7716444915430403,
+            0.06994977883508871,
+            -0.632196019532079
+          ],
+          "source_skin_position_m": [
+            0.007388726290593502,
+            0.005400964191955201,
+            0.009848721470109317
+          ],
+          "source_normal": [
+            0.825367666939917,
+            0.0668022314325564,
+            -0.5606297140232486
+          ],
+          "normal_transfer_m": 0.0008069508571408078,
+          "target_triangle_index": 2193,
+          "position_finger_longitudinal_lateral_m": [
+            -0.011642011853257936,
+            0.005813346028227433
+          ],
+          "position_sensor_plane_uv_m": [
+            0.005813346028227433,
+            -0.011642011853257936
+          ]
+        },
+        {
+          "official_sensor_id": 18,
+          "official_point_id": "right_ring_fingertip_18_link",
+          "skin_position_dip_m": [
+            -0.0007024655473850205,
+            0.009934988275989966,
+            0.013366044952410727
+          ],
+          "normal_dip": [
+            -0.060457930072672694,
+            0.9977061492835361,
+            0.030451245838983655
+          ],
+          "source_skin_position_m": [
+            -0.0007034227831658425,
+            0.009968936025310453,
+            0.013367667377405162
+          ],
+          "source_normal": [
+            -0.028154014898902287,
+            0.9984639723062467,
+            0.047718418367574233
+          ],
+          "normal_transfer_m": -3.399997422247944e-05,
+          "target_triangle_index": 3126,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0037286336360594983,
+            0.010290894138460382
+          ],
+          "position_sensor_plane_uv_m": [
+            0.010290894138460382,
+            -0.0037286336360594983
+          ]
+        },
+        {
+          "official_sensor_id": 19,
+          "official_point_id": "right_ring_fingertip_19_link",
+          "skin_position_dip_m": [
+            -0.0020541971947761824,
+            -0.009948825097945087,
+            0.02170105321034365
+          ],
+          "normal_dip": [
+            -0.040493382174685205,
+            -0.9903566194865524,
+            0.13249170630353893
+          ],
+          "source_skin_position_m": [
+            -0.0020538185058478825,
+            -0.009978785678516667,
+            0.021707038428629005
+          ],
+          "source_normal": [
+            0.01239371697510833,
+            -0.9805487519299246,
+            0.1958839984996424
+          ],
+          "normal_transfer_m": -3.055491173958598e-05,
+          "target_triangle_index": 2884,
+          "position_finger_longitudinal_lateral_m": [
+            0.004109234749605804,
+            -0.009593315022857615
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.009593315022857615,
+            0.004109234749605804
+          ]
+        },
+        {
+          "official_sensor_id": 20,
+          "official_point_id": "right_ring_fingertip_20_link",
+          "skin_position_dip_m": [
+            -0.00021589488196137606,
+            -0.010452653409805916,
+            0.01622399604663286
+          ],
+          "normal_dip": [
+            -0.0006940048673860528,
+            -0.999123803924481,
+            0.04184665803525199
+          ],
+          "source_skin_position_m": [
+            -0.0002155897768162723,
+            -0.010461395315461617,
+            0.016224427821171533
+          ],
+          "source_normal": [
+            0.03483779215741771,
+            -0.9981761932907403,
+            0.0493012716388056
+          ],
+          "normal_transfer_m": -8.757878332963975e-06,
+          "target_triangle_index": 3072,
+          "position_finger_longitudinal_lateral_m": [
+            -0.001532464175214642,
+            -0.010096603893457632
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.010096603893457632,
+            -0.001532464175214642
+          ]
+        },
+        {
+          "official_sensor_id": 21,
+          "official_point_id": "right_ring_fingertip_21_link",
+          "skin_position_dip_m": [
+            -0.00037867794106669945,
+            -0.010493485310409417,
+            0.012925233643857687
+          ],
+          "normal_dip": [
+            -0.021951954108803583,
+            -0.9997286477932404,
+            -0.007793747000256344
+          ],
+          "source_skin_position_m": [
+            -0.00037906234960668767,
+            -0.01053242487030814,
+            0.01292523026186293
+          ],
+          "source_normal": [
+            -0.009871447177280583,
+            -0.9999512723068158,
+            -8.684818138722987e-05
+          ],
+          "normal_transfer_m": -3.894145742611292e-05,
+          "target_triangle_index": 3069,
+          "position_finger_longitudinal_lateral_m": [
+            -0.004276329701291921,
+            -0.010137483558313863
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.010137483558313863,
+            -0.004276329701291921
+          ]
+        }
+      ],
+      "max_normal_transfer_m": 0.0011270364745042225,
+      "mean_normal_transfer_m": 0.0005997628990278737
+    },
+    "little": {
+      "source_link": "right_little_DIP_link",
+      "target_link": "right_little_DIP_Link",
+      "target_mesh": "assets/urdf/Tianji_Revo3/meshes/right_hand_right_little_DIP_Link.STL",
+      "target_mesh_sha256": "424fb5d42fe910674e2070a3992a6a75dede99154e0af05a62231ffe5a3a3a01",
+      "graph_origin_dip_m": [
+        0.003244434683115143,
+        -0.0010573082595755042,
+        0.020096336936035703
+      ],
+      "graph_basis_dip": [
+        [
+          -0.5184789807750069,
+          -0.006536453792167167,
+          0.8550653900529087
+        ],
+        [
+          -0.012605977595530508,
+          0.9999205415076046,
+          0.0
+        ]
+      ],
+      "sensor_plane_from_finger_xy": [
+        [
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          0.0
+        ]
+      ],
+      "sensors": [
+        {
+          "official_sensor_id": 1,
+          "official_point_id": "right_little_fingertip_1_link",
+          "skin_position_dip_m": [
+            -0.00206290349265739,
+            -0.0068452476604143695,
+            0.028911136001543342
+          ],
+          "normal_dip": [
+            0.17125573047664258,
+            -0.43684381444117715,
+            0.88308490903389
+          ],
+          "source_skin_position_m": [
+            -0.0022137021615754064,
+            -0.006637514538534846,
+            0.028461845121932144
+          ],
+          "source_normal": [
+            0.29142596320128555,
+            -0.4014546386046883,
+            0.8682770762348746
+          ],
+          "normal_transfer_m": 0.0005174510440370778,
+          "target_triangle_index": 2871,
+          "position_finger_longitudinal_lateral_m": [
+            0.01032680548763458,
+            -0.0057205753137643065
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.0057205753137643065,
+            0.01032680548763458
+          ]
+        },
+        {
+          "official_sensor_id": 2,
+          "official_point_id": "right_little_fingertip_2_link",
+          "skin_position_dip_m": [
+            -0.002142110440964072,
+            -0.002083344428285563,
+            0.030231732042364887
+          ],
+          "normal_dip": [
+            0.1580306500630411,
+            -0.10099796794067734,
+            0.9822554271229589
+          ],
+          "source_skin_position_m": [
+            -0.0023068997105100617,
+            -0.0020272976109061147,
+            0.029607777326888796
+          ],
+          "source_normal": [
+            0.25439161166618873,
+            -0.08652165423877484,
+            0.9632231887063688
+          ],
+          "normal_transfer_m": 0.000647777921868843,
+          "target_triangle_index": 2864,
+          "position_finger_longitudinal_lateral_m": [
+            0.011465942633770746,
+            -0.000958051974271493
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.000958051974271493,
+            0.011465942633770746
+          ]
+        },
+        {
+          "official_sensor_id": 3,
+          "official_point_id": "right_little_fingertip_3_link",
+          "skin_position_dip_m": [
+            -0.0028421243180651924,
+            0.0031024065536794493,
+            0.029501445094320497
+          ],
+          "normal_dip": [
+            0.12651644279143637,
+            0.34253641526796397,
+            0.9309470414146951
+          ],
+          "source_skin_position_m": [
+            -0.0029144590156620544,
+            0.00290993013862742,
+            0.02904403828246846
+          ],
+          "source_normal": [
+            0.14423719545434463,
+            0.38380278373370136,
+            0.9120806185013072
+          ],
+          "normal_transfer_m": 0.0005014982256761786,
+          "target_triangle_index": 2856,
+          "position_finger_longitudinal_lateral_m": [
+            0.01117054559954707,
+            0.004236111314989851
+          ],
+          "position_sensor_plane_uv_m": [
+            0.004236111314989851,
+            0.01117054559954707
+          ]
+        },
+        {
+          "official_sensor_id": 4,
+          "official_point_id": "right_little_fingertip_4_link",
+          "skin_position_dip_m": [
+            0.002663800431849981,
+            -0.0073811286553233865,
+            0.02663294610708642
+          ],
+          "normal_dip": [
+            0.5245545570853891,
+            -0.4453034043901042,
+            0.7256358554258014
+          ],
+          "source_skin_position_m": [
+            0.002230863734105839,
+            -0.007000110290686652,
+            0.026040449084334116
+          ],
+          "source_normal": [
+            0.5236049110220761,
+            -0.4608135275963531,
+            0.7165813212314209
+          ],
+          "normal_transfer_m": 0.0008268384971772901,
+          "target_triangle_index": 3028,
+          "position_finger_longitudinal_lateral_m": [
+            0.0059316102850736924,
+            -0.006315998452150411
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.006315998452150411,
+            0.0059316102850736924
+          ]
+        },
+        {
+          "official_sensor_id": 5,
+          "official_point_id": "right_little_fingertip_5_link",
+          "skin_position_dip_m": [
+            0.003411275930941667,
+            -0.00160131852159226,
+            0.02780872154231291
+          ],
+          "normal_dip": [
+            0.6299991045447029,
+            -0.045328951170078416,
+            0.775271832623044
+          ],
+          "source_skin_position_m": [
+            0.0027560748304110965,
+            -0.0015578436616882213,
+            0.026983502127779252
+          ],
+          "source_normal": [
+            0.6212835916199912,
+            -0.04122431583903738,
+            0.7825006418958181
+          ],
+          "normal_transfer_m": 0.0010545926359042251,
+          "target_triangle_index": 2977,
+          "position_finger_longitudinal_lateral_m": [
+            0.006511645369420281,
+            -0.0005460702328136
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.0005460702328136,
+            0.006511645369420281
+          ]
+        },
+        {
+          "official_sensor_id": 6,
+          "official_point_id": "right_little_fingertip_6_link",
+          "skin_position_dip_m": [
+            0.0019800289149356815,
+            0.004293105174121091,
+            0.02737939947853579
+          ],
+          "normal_dip": [
+            0.47563546206480456,
+            0.4094418618039317,
+            0.7785424002769085
+          ],
+          "source_skin_position_m": [
+            0.0015898403772175137,
+            0.0039388581659712055,
+            0.026742914387515776
+          ],
+          "source_normal": [
+            0.4721841819275524,
+            0.4286897680842569,
+            0.7702383923677616
+          ],
+          "normal_transfer_m": 0.0008263481765215822,
+          "target_triangle_index": 3047,
+          "position_finger_longitudinal_lateral_m": [
+            0.006848089797475944,
+            0.005365927368696791
+          ],
+          "position_sensor_plane_uv_m": [
+            0.005365927368696791,
+            0.006848089797475944
+          ]
+        },
+        {
+          "official_sensor_id": 7,
+          "official_point_id": "right_little_fingertip_7_link",
+          "skin_position_dip_m": [
+            0.007027848901472705,
+            -0.00687984402017743,
+            0.02217877529081759
+          ],
+          "normal_dip": [
+            0.8478952617665528,
+            -0.29633323272794004,
+            0.4396137398385514
+          ],
+          "source_skin_position_m": [
+            0.006127170267284827,
+            -0.006556335054517637,
+            0.02169483771258987
+          ],
+          "source_normal": [
+            0.8398595398040904,
+            -0.30166374632225895,
+            0.4512592797437868
+          ],
+          "normal_transfer_m": 0.0010724157927621747,
+          "target_triangle_index": 2522,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0001429410477385711,
+            -0.005869766745559697
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.005869766745559697,
+            -0.0001429410477385711
+          ]
+        },
+        {
+          "official_sensor_id": 8,
+          "official_point_id": "right_little_fingertip_8_link",
+          "skin_position_dip_m": [
+            0.007509366109238707,
+            -0.0009495920982593569,
+            0.022610369683697885
+          ],
+          "normal_dip": [
+            0.9123324465536305,
+            0.037989899422378494,
+            0.4076840375920358
+          ],
+          "source_skin_position_m": [
+            0.006412729421661245,
+            -0.0009886730015254974,
+            0.022073812586604596
+          ],
+          "source_normal": [
+            0.8977875466903966,
+            0.031994505257033616,
+            0.4392651507244759
+          ],
+          "normal_transfer_m": 0.0012214879696428214,
+          "target_triangle_index": 2586,
+          "position_finger_longitudinal_lateral_m": [
+            -6.231898861740503e-05,
+            5.394397234817487e-05
+          ],
+          "position_sensor_plane_uv_m": [
+            5.394397234817487e-05,
+            -6.231898861740503e-05
+          ]
+        },
+        {
+          "official_sensor_id": 9,
+          "official_point_id": "right_little_fingertip_9_link",
+          "skin_position_dip_m": [
+            0.006352631335603456,
+            0.004876867801112781,
+            0.022901093858504307
+          ],
+          "normal_dip": [
+            0.8167973358441768,
+            0.33107652264901505,
+            0.4724726958338348
+          ],
+          "source_skin_position_m": [
+            0.005491812196644177,
+            0.004514507498543235,
+            0.02237527923046323
+          ],
+          "source_normal": [
+            0.8031386609058312,
+            0.3380798067791378,
+            0.4905816299114441
+          ],
+          "normal_transfer_m": 0.0010718188288786792,
+          "target_triangle_index": 2544,
+          "position_finger_longitudinal_lateral_m": [
+            0.0007479274718685101,
+            0.0058945226826411234
+          ],
+          "position_sensor_plane_uv_m": [
+            0.0058945226826411234,
+            0.0007479274718685101
+          ]
+        },
+        {
+          "official_sensor_id": 10,
+          "official_point_id": "right_little_fingertip_10_link",
+          "skin_position_dip_m": [
+            -0.0028152273876894886,
+            0.007935753943351734,
+            0.022470912521605185
+          ],
+          "normal_dip": [
+            -0.11725503414850794,
+            0.9733089371917915,
+            0.19728398249583565
+          ],
+          "source_skin_position_m": [
+            -0.0028172476877661324,
+            0.007967524620956783,
+            0.022480536235542803
+          ],
+          "source_normal": [
+            -0.06074686904095207,
+            0.9552883822201647,
+            0.28936814734331445
+          ],
+          "normal_transfer_m": -3.325768238823502e-05,
+          "target_triangle_index": 2843,
+          "position_finger_longitudinal_lateral_m": [
+            0.005113442078057317,
+            0.009068735592063623
+          ],
+          "position_sensor_plane_uv_m": [
+            0.009068735592063623,
+            0.005113442078057317
+          ]
+        },
+        {
+          "official_sensor_id": 11,
+          "official_point_id": "right_little_fingertip_11_link",
+          "skin_position_dip_m": [
+            0.009243486511390842,
+            -0.006524280179876371,
+            0.015402942056229517
+          ],
+          "normal_dip": [
+            0.980281904262386,
+            -0.18419211288557633,
+            0.0715587431866813
+          ],
+          "source_skin_position_m": [
+            0.008274768763510654,
+            -0.006350398300435697,
+            0.01527573940080168
+          ],
+          "source_normal": [
+            0.976150390267252,
+            -0.1752160160664364,
+            0.12817863821595885
+          ],
+          "normal_transfer_m": 0.000992385760983991,
+          "target_triangle_index": 2731,
+          "position_finger_longitudinal_lateral_m": [
+            -0.007087807191774505,
+            -0.005542161435895782
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.005542161435895782,
+            -0.007087807191774505
+          ]
+        },
+        {
+          "official_sensor_id": 12,
+          "official_point_id": "right_little_fingertip_12_link",
+          "skin_position_dip_m": [
+            0.009138849378612117,
+            -0.0005409141901281352,
+            0.017257420859405872
+          ],
+          "normal_dip": [
+            0.9869363357244474,
+            0.04213932070189443,
+            0.15550224074778987
+          ],
+          "source_skin_position_m": [
+            0.00808751118873624,
+            -0.000580851247184995,
+            0.017002372205933702
+          ],
+          "source_normal": [
+            0.971150736146109,
+            0.036890985920389294,
+            0.23559563417154392
+          ],
+          "normal_transfer_m": 0.0010825695237054352,
+          "target_triangle_index": 2701,
+          "position_finger_longitudinal_lateral_m": [
+            -0.005486964391950945,
+            0.0004420481779629281
+          ],
+          "position_sensor_plane_uv_m": [
+            0.0004420481779629281,
+            -0.005486964391950945
+          ]
+        },
+        {
+          "official_sensor_id": 13,
+          "official_point_id": "right_little_fingertip_13_link",
+          "skin_position_dip_m": [
+            0.008547432695451164,
+            0.005605724437865695,
+            0.016148489908479235
+          ],
+          "normal_dip": [
+            0.9531651696929306,
+            0.28547538534325256,
+            0.09989976800457619
+          ],
+          "source_skin_position_m": [
+            0.007603855459468869,
+            0.005339765551135141,
+            0.015994234309549243
+          ],
+          "source_normal": [
+            0.9507989200180634,
+            0.26799440748416103,
+            0.1554361967165226
+          ],
+          "normal_transfer_m": 0.0009924046148100047,
+          "target_triangle_index": 2768,
+          "position_finger_longitudinal_lateral_m": [
+            -0.006168712968317179,
+            0.006595653788775629
+          ],
+          "position_sensor_plane_uv_m": [
+            0.006595653788775629,
+            -0.006168712968317179
+          ]
+        },
+        {
+          "official_sensor_id": 14,
+          "official_point_id": "right_little_fingertip_14_link",
+          "skin_position_dip_m": [
+            -0.0010184094455167468,
+            0.009035030747449822,
+            0.017054223895046933
+          ],
+          "normal_dip": [
+            -0.07483514788626638,
+            0.9882177952091203,
+            0.13351138480618688
+          ],
+          "source_skin_position_m": [
+            -0.001018829527141699,
+            0.009045413268932996,
+            0.017055699503570887
+          ],
+          "source_normal": [
+            -0.040025813731408115,
+            0.9892574353740586,
+            0.14059751346406843
+          ],
+          "normal_transfer_m": -1.0495267573348185e-05,
+          "target_triangle_index": 3123,
+          "position_finger_longitudinal_lateral_m": [
+            -0.00045697860253662576,
+            0.010145274402561858
+          ],
+          "position_sensor_plane_uv_m": [
+            0.010145274402561858,
+            -0.00045697860253662576
+          ]
+        },
+        {
+          "official_sensor_id": 15,
+          "official_point_id": "right_little_fingertip_15_link",
+          "skin_position_dip_m": [
+            0.008460829291550155,
+            -0.00564461921110067,
+            0.008902003518643672
+          ],
+          "normal_dip": [
+            0.7606159605540734,
+            0.046817523936956394,
+            -0.6475117605131328
+          ],
+          "source_skin_position_m": [
+            0.007758664927345325,
+            -0.00567387150444295,
+            0.009409746431864152
+          ],
+          "source_normal": [
+            0.8098758123022959,
+            0.03373957158750468,
+            -0.5856302672820013
+          ],
+          "normal_transfer_m": 0.000867002512655284,
+          "target_triangle_index": 2061,
+          "position_finger_longitudinal_lateral_m": [
+            -0.012246493283761307,
+            -0.004652704204276187
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.004652704204276187,
+            -0.012246493283761307
+          ]
+        },
+        {
+          "official_sensor_id": 16,
+          "official_point_id": "right_little_fingertip_16_link",
+          "skin_position_dip_m": [
+            0.009555599590060212,
+            -0.0002930832701651697,
+            0.013732468042968522
+          ],
+          "normal_dip": [
+            0.9946148434923231,
+            0.05283197094238316,
+            0.0891633105659761
+          ],
+          "source_skin_position_m": [
+            0.008646391978019313,
+            -0.0003408804189522219,
+            0.013619781472017783
+          ],
+          "source_normal": [
+            0.9910590702493756,
+            0.05210008936367782,
+            0.12283118482185133
+          ],
+          "normal_transfer_m": 0.0009174101113994348,
+          "target_triangle_index": 2427,
+          "position_finger_longitudinal_lateral_m": [
+            -0.008718725707082032,
+            0.0006846058618261771
+          ],
+          "position_sensor_plane_uv_m": [
+            0.0006846058618261771,
+            -0.008718725707082032
+          ]
+        },
+        {
+          "official_sensor_id": 17,
+          "official_point_id": "right_little_fingertip_17_link",
+          "skin_position_dip_m": [
+            0.007867773534483263,
+            0.005373688966822093,
+            0.009611625921717212
+          ],
+          "normal_dip": [
+            0.7669312619148035,
+            0.12511568187340721,
+            -0.6294144148707742
+          ],
+          "source_skin_position_m": [
+            0.007148126870543673,
+            0.005267995970251252,
+            0.010095223493583133
+          ],
+          "source_normal": [
+            0.8239052520710222,
+            0.12100523679930567,
+            -0.5536586207013571
+          ],
+          "normal_transfer_m": 0.000873458036747113,
+          "target_triangle_index": 2193,
+          "position_finger_longitudinal_lateral_m": [
+            -0.011404253444693006,
+            0.0063722045230764955
+          ],
+          "position_sensor_plane_uv_m": [
+            0.0063722045230764955,
+            -0.011404253444693006
+          ]
+        },
+        {
+          "official_sensor_id": 18,
+          "official_point_id": "right_little_fingertip_18_link",
+          "skin_position_dip_m": [
+            -0.0011201384452073104,
+            0.009341259766099933,
+            0.013757945135095907
+          ],
+          "normal_dip": [
+            -0.09842158056096756,
+            0.9925937086339139,
+            0.07121040696593041
+          ],
+          "source_skin_position_m": [
+            -0.0011225604889165313,
+            0.009377582038706186,
+            0.013761176589044827
+          ],
+          "source_normal": [
+            -0.06627369079284633,
+            0.9938759793788932,
+            0.0884213521856562
+          ],
+          "normal_transfer_m": -3.6546081563368065e-05,
+          "target_triangle_index": 3126,
+          "position_finger_longitudinal_lateral_m": [
+            -0.003224769789892671,
+            0.010452761482206734
+          ],
+          "position_sensor_plane_uv_m": [
+            0.010452761482206734,
+            -0.003224769789892671
+          ]
+        },
+        {
+          "official_sensor_id": 19,
+          "official_point_id": "right_little_fingertip_19_link",
+          "skin_position_dip_m": [
+            -0.0017398195037783828,
+            -0.010895751127788114,
+            0.021264925277450292
+          ],
+          "normal_dip": [
+            -0.029739988057625986,
+            -0.996522735439122,
+            0.07783296771460119
+          ],
+          "source_skin_position_m": [
+            -0.0017379802198941047,
+            -0.010932703380111278,
+            0.021270754481553217
+          ],
+          "source_normal": [
+            0.04910729419087709,
+            -0.986593283049097,
+            0.15563472459465846
+          ],
+          "normal_transfer_m": -3.74543927655397e-05,
+          "target_triangle_index": 2885,
+          "position_finger_longitudinal_lateral_m": [
+            0.0036477590039020115,
+            -0.009774829723764374
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.009774829723764374,
+            0.0036477590039020115
+          ]
+        },
+        {
+          "official_sensor_id": 20,
+          "official_point_id": "right_little_fingertip_20_link",
+          "skin_position_dip_m": [
+            0.0001330347142458709,
+            -0.011109007461976175,
+            0.0157813622464696
+          ],
+          "normal_dip": [
+            0.037537254301850134,
+            -0.9992947109190339,
+            0.001017481559034643
+          ],
+          "source_skin_position_m": [
+            0.00013381169279875083,
+            -0.011119673218933111,
+            0.01578145379122453
+          ],
+          "source_normal": [
+            0.07265276056318141,
+            -0.9973205612242357,
+            0.00856005501875813
+          ],
+          "normal_transfer_m": -1.0694411979077737e-05,
+          "target_triangle_index": 3072,
+          "position_finger_longitudinal_lateral_m": [
+            -0.0020106875639902865,
+            -0.010011678271237735
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.010011678271237735,
+            -0.0020106875639902865
+          ]
+        },
+        {
+          "official_sensor_id": 21,
+          "official_point_id": "right_little_fingertip_21_link",
+          "skin_position_dip_m": [
+            -1.809596053924571e-05,
+            -0.011019180016501184,
+            0.012483137174454269
+          ],
+          "normal_dip": [
+            0.01620182675363561,
+            -0.9986873956702552,
+            -0.0485899839391642
+          ],
+          "source_skin_position_m": [
+            -1.6908077732676573e-05,
+            -0.011061266667861558,
+            0.012481406887216301
+          ],
+          "source_normal": [
+            0.028189662567392984,
+            -0.9987588791415176,
+            -0.04106146929076334
+          ],
+          "normal_transfer_m": -4.213895089128031e-05,
+          "target_triangle_index": 3069,
+          "position_finger_longitudinal_lateral_m": [
+            -0.004753114746395546,
+            -0.009919952813415798
+          ],
+          "position_sensor_plane_uv_m": [
+            -0.009919952813415798,
+            -0.004753114746395546
+          ]
+        }
+      ],
+      "max_normal_transfer_m": 0.0012214879696428214,
+      "mean_normal_transfer_m": 0.0006493355447586182
+    }
+  }
+}

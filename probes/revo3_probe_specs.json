@@ -1,0 +1,45 @@
+{
+  "schema": "revo3_calibration_probes_v1",
+  "units": "mm",
+  "pitch_derivation": {
+    "thumb_min_pitch_mm": 2.57,
+    "thumb_median_pitch_mm": 3.24,
+    "four_finger_min_pitch_mm": 3.3,
+    "point_probe_diameter_mm": 1.8,
+    "point_probe_to_min_pitch_ratio": 0.7,
+    "spread_probe_diameter_mm": 6.0
+  },
+  "print_settings": {
+    "material": "Insulating PLA or PETG (avoid carbon-fiber / conductive filament)",
+    "orientation": "Vertical, flat handle base on build plate, hemispherical tip UP",
+    "nozzle_mm": 0.4,
+    "layer_height_mm": 0.12,
+    "wall_loops": 3,
+    "infill_handle_pct": 25,
+    "infill_top_25mm_tip_pct": 100,
+    "supports": "None required (all overhangs <= 45 deg)",
+    "post_processing": "Lightly polish hemispherical tip with 800-1000 grit sandpaper to remove z-seam burrs before touching silicone"
+  },
+  "files": {
+    "point_1p8mm": {
+      "path": "/home/bingchenzhou/RevoLab/revo3_studio/probes/revo3_probe_point_1p8mm.stl",
+      "triangles": 3456,
+      "volume_mm3": 7187.37,
+      "bbox_mm": [
+        13.0,
+        13.0,
+        111.4
+      ]
+    },
+    "spread_6p0mm": {
+      "path": "/home/bingchenzhou/RevoLab/revo3_studio/probes/revo3_probe_spread_6p0mm.stl",
+      "triangles": 3456,
+      "volume_mm3": 7805.81,
+      "bbox_mm": [
+        13.0,
+        13.0,
+        111.5
+      ]
+    }
+  }
+}

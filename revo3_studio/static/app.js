@@ -1,0 +1,1305 @@
+/* Revo3 Studio — 零依赖交互前端（仿真对齐回放 · 实时监控 · 触觉标定实验） */
+(() => {
+  "use strict";
+
+  const FINGERS = ["thumb", "index", "middle", "ring", "little"];
+  const FINGER_CN = { thumb: "拇指", index: "食指", middle: "中指", ring: "无名指", little: "小指" };
+  const SHAPE_CN = { cylinder: "圆柱体", hex_prism: "六棱柱", capsule: "胶囊", cube: "立方体", ball: "球体" };
+  const FINGER_SPLITS = [0, 31, 52, 73, 94, 115];
+  const FINGER_COLORS = {
+    thumb: "#f43f5e",
+    index: "#38bdf8",
+    middle: "#10b981",
+    ring: "#f59e0b",
+    little: "#a855f7",
+  };
+
+  let META = null;
+  let TRIALS = [];
+  let ACTIVE_TRIAL = null;
+  let ACTIVE_FRAME_IDX = 0;
+  let ACTIVE_FRAME_DATA = null;
+  let PLAYING = false;
+  let PLAY_TIMER = null;
+  let LIVE_PAUSED = false;
+  let LIVE_WS = null;
+  let LAST_LIVE_FRAME = null;
+  let LAST_CALIB_DATA = null;
+  let SHOW_VIDEO_MODE = false;
+  let REVOLAB_STATUS = null;
+
+  const camLive = { yaw: -0.65, pitch: 0.35, zoom: 1.0, dragging: false, lx: 0, ly: 0 };
+  const camReplay = { yaw: -0.82, pitch: 0.32, zoom: 1.08, dragging: false, lx: 0, ly: 0 };
+
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- HiDPI 画布适配 ----------
+  function fitCanvas(canvas) {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(10, Math.floor(rect.width));
+    const h = Math.max(10, Math.floor(rect.height));
+    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w, h };
+  }
+
+  function bindOrbit(canvas, cam, redrawFn) {
+    canvas.addEventListener("mousedown", (e) => {
+      cam.dragging = true; cam.lx = e.clientX; cam.ly = e.clientY;
+    });
+    window.addEventListener("mouseup", () => { cam.dragging = false; });
+    window.addEventListener("mousemove", (e) => {
+      if (!cam.dragging) return;
+      cam.yaw += (e.clientX - cam.lx) * 0.008;
+      cam.pitch = Math.max(-1.4, Math.min(1.4, cam.pitch + (e.clientY - cam.ly) * 0.008));
+      cam.lx = e.clientX; cam.ly = e.clientY;
+      redrawFn();
+    });
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      cam.zoom = Math.max(0.45, Math.min(2.6, cam.zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
+      redrawFn();
+    }, { passive: false });
+  }
+
+  // ---------- 3D 完整交互场景渲染（掌面 + 重力轴 + 物体网格 + 实机手 + 仿真手 + 115 触觉点） ----------
+  function renderHand3D(canvas, cam, fk, fkTarget, touchBits, opts = {}) {
+    if (!canvas || !fk) return;
+    const {
+      showTarget = false,
+      fkSim = null,
+      simBits = null,
+      simObject = null,
+      showObject = true,
+      showSimHand = true,
+    } = opts;
+
+    const { ctx, w, h } = fitCanvas(canvas);
+    ctx.fillStyle = "#0c0f14";
+    ctx.fillRect(0, 0, w, h);
+
+    // 围绕手掌与抓握中心聚焦
+    const center = simObject ? [simObject.center_mm[0] * 0.65 + 22, simObject.center_mm[1] * 0.5, simObject.center_mm[2] * 0.72 + 22] : [55, 0, 105];
+    const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    const scale = Math.min(w, h) * 0.0038 * cam.zoom;
+
+    function proj(pt) {
+      const x0 = pt[0] - center[0];
+      const y0 = pt[1] - center[1];
+      const z0 = pt[2] - center[2];
+      const x1 = x0 * cy - y0 * sy;
+      const y1 = x0 * sy + y0 * cy;
+      const z1 = z0;
+      const y2 = y1 * cp - z1 * sp;
+      const z2 = y1 * sp + z1 * cp;
+      const depth = 460 + x1;
+      const persp = 460 / Math.max(depth, 80);
+      return {
+        x: w * 0.5 + y2 * scale * persp,
+        y: h * 0.52 - z2 * scale * persp,
+        depth,
+      };
+    }
+
+    // 1. 底部空间参考网格
+    ctx.strokeStyle = "rgba(255,255,255,0.045)";
+    ctx.lineWidth = 1;
+    for (let g = -60; g <= 140; g += 25) {
+      const a = proj([g, -85, 0]), b = proj([g, 85, 0]);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    for (let g = -75; g <= 75; g += 25) {
+      const a = proj([-60, g, 0]), b = proj([140, g, 0]);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+
+    // 手座坐标轴
+    const o = proj([0, 0, 0]);
+    [[30, 0, 0, "#ef4444", "X"], [0, 30, 0, "#10b981", "Y"], [0, 0, 30, "#3b82f6", "Z"]].forEach(([ax, ay, az, col, lbl]) => {
+      const p = proj([ax, ay, az]);
+      ctx.strokeStyle = col; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+      ctx.fillStyle = col; ctx.font = "10px monospace"; ctx.fillText(lbl, p.x + 3, p.y);
+    });
+
+    // 2. 3D 手掌支撑基座多边形（连接五指根部关节，提供明确掌心/防触掌空间参考）
+    if (fk.chains_mm) {
+      const palmPts = [];
+      for (const f of ["thumb", "index", "middle", "ring", "little"]) {
+        const ch = fk.chains_mm[f];
+        if (ch && ch.length >= 2) palmPts.push(ch[1]);
+      }
+      if (palmPts.length >= 4) {
+        const wrist = [0, 0, 12];
+        const poly = [wrist, ...palmPts].map(proj);
+        ctx.save();
+        ctx.fillStyle = simObject && simObject.palm_contact ? "rgba(239, 68, 68, 0.24)" : "rgba(56, 189, 248, 0.08)";
+        ctx.strokeStyle = simObject && simObject.palm_contact ? "rgba(239, 68, 68, 0.65)" : "rgba(148, 163, 184, 0.22)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        poly.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 3. 环境重力垂直轴（World Z）与安全中心环
+    if (showObject && simObject && simObject.world_z && simObject.boundary_center_mm) {
+      const bc = simObject.boundary_center_mm;
+      const wz = simObject.world_z;
+      const zBot = [bc[0] - wz[0] * 46, bc[1] - wz[1] * 46, bc[2] - wz[2] * 46];
+      const zTop = [bc[0] + wz[0] * 56, bc[1] + wz[1] * 56, bc[2] + wz[2] * 56];
+      const pBot = proj(zBot), pTop = proj(zTop);
+      ctx.save();
+      ctx.strokeStyle = "rgba(250, 204, 21, 0.45)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(pBot.x, pBot.y); ctx.lineTo(pTop.x, pTop.y); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(250, 204, 21, 0.85)";
+      ctx.font = "10px monospace";
+      ctx.fillText("世界Z↑", pTop.x + 4, pTop.y + 3);
+
+      // 安全中心水平环（24mm 半径）
+      const ref = Math.abs(wz[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+      const u1 = [wz[1] * ref[2] - wz[2] * ref[1], wz[2] * ref[0] - wz[0] * ref[2], wz[0] * ref[1] - wz[1] * ref[0]];
+      const u1n = Math.hypot(u1[0], u1[1], u1[2]) || 1;
+      u1[0] /= u1n; u1[1] /= u1n; u1[2] /= u1n;
+      const u2 = [wz[1] * u1[2] - wz[2] * u1[1], wz[2] * u1[0] - wz[0] * u1[2], wz[0] * u1[1] - wz[1] * u1[0]];
+      ctx.strokeStyle = "rgba(16, 185, 129, 0.24)";
+      ctx.beginPath();
+      for (let s = 0; s <= 24; s++) {
+        const ang = (s / 24) * Math.PI * 2;
+        const rp = [
+          bc[0] + (Math.cos(ang) * u1[0] + Math.sin(ang) * u2[0]) * 24,
+          bc[1] + (Math.cos(ang) * u1[1] + Math.sin(ang) * u2[1]) * 24,
+          bc[2] + (Math.cos(ang) * u1[2] + Math.sin(ang) * u2[2]) * 24,
+        ];
+        const pp = proj(rp);
+        if (s === 0) ctx.moveTo(pp.x, pp.y); else ctx.lineTo(pp.x, pp.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4. 完整 3D 交互物体网格（圆柱 / 六棱柱 / 立方体 / 胶囊，带旋转追踪红线）
+    if (showObject && simObject && simObject.center_mm && simObject.axis_x && simObject.axis_y && simObject.axis_z) {
+      const c = simObject.center_mm;
+      const ax = simObject.axis_x, ay = simObject.axis_y, az = simObject.axis_z;
+      const r = simObject.radius_mm || 30;
+      const hh = (simObject.height_mm || 60) * 0.5;
+      const nSeg = simObject.shape === "hex_prism" ? 6 : (simObject.shape === "cube" ? 4 : 16);
+      const phase0 = simObject.shape === "cube" ? Math.PI * 0.25 : 0;
+
+      const localToHand = (lx, ly, lz) => [
+        c[0] + lx * ax[0] + ly * ay[0] + lz * az[0],
+        c[1] + lx * ax[1] + ly * ay[1] + lz * az[1],
+        c[2] + lx * ax[2] + ly * ay[2] + lz * az[2],
+      ];
+
+      const topRing = [], botRing = [];
+      for (let i = 0; i < nSeg; i++) {
+        const th = phase0 + (i / nSeg) * Math.PI * 2;
+        const cx = r * Math.cos(th), cy2 = r * Math.sin(th);
+        topRing.push(proj(localToHand(cx, cy2, hh)));
+        botRing.push(proj(localToHand(cx, cy2, -hh)));
+      }
+
+      const faces = [];
+      const baseRgb = simObject.palm_contact ? "239, 68, 68" : "245, 158, 11";
+      for (let i = 0; i < nSeg; i++) {
+        const j = (i + 1) % nSeg;
+        const quad = [botRing[i], botRing[j], topRing[j], topRing[i]];
+        const depth = (quad[0].depth + quad[1].depth + quad[2].depth + quad[3].depth) * 0.25;
+        // 用角度模拟柔和柱面光照，并把第 0 条面标亮作为旋转参考面
+        const alpha = i === 0 ? 0.34 : (0.10 + 0.08 * Math.abs(Math.cos((i / nSeg) * Math.PI)));
+        faces.push({
+          pts: quad,
+          depth,
+          fill: i === 0 ? "rgba(244, 63, 94, 0.30)" : `rgba(${baseRgb}, ${alpha.toFixed(2)})`,
+          stroke: i === 0 ? "rgba(244, 63, 94, 0.72)" : `rgba(${baseRgb}, 0.26)`,
+        });
+      }
+      // 上下端面
+      faces.push({
+        pts: topRing,
+        depth: topRing.reduce((a, p) => a + p.depth, 0) / nSeg,
+        fill: `rgba(${baseRgb}, 0.20)`,
+        stroke: `rgba(${baseRgb}, 0.55)`,
+      });
+      faces.push({
+        pts: botRing,
+        depth: botRing.reduce((a, p) => a + p.depth, 0) / nSeg,
+        fill: `rgba(${baseRgb}, 0.12)`,
+        stroke: `rgba(${baseRgb}, 0.35)`,
+      });
+
+      // 画家算法：由远及近绘制（depth 越大越远）
+      faces.sort((a, b) => b.depth - a.depth);
+      ctx.save();
+      faces.forEach((f) => {
+        ctx.fillStyle = f.fill;
+        ctx.strokeStyle = f.stroke;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        f.pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      });
+
+      // 物体自身中轴线 + 顶面旋转指针（让自转肉眼清晰可见！）
+      const pBotC = proj(localToHand(0, 0, -hh));
+      const pTopC = proj(localToHand(0, 0, hh));
+      const pTopMark = proj(localToHand(r, 0, hh));
+      const pBotMark = proj(localToHand(r, 0, -hh));
+      ctx.strokeStyle = "#f43f5e";
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(pBotMark.x, pBotMark.y);
+      ctx.lineTo(pTopMark.x, pTopMark.y);
+      ctx.lineTo(pTopC.x, pTopC.y);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(pBotC.x, pBotC.y);
+      ctx.lineTo(pTopC.x, pTopC.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 5. 绘制机械手骨架与 115 触觉点
+    function drawSkeleton(skeletonFk, color, lineW, dashed) {
+      if (!skeletonFk || !skeletonFk.chains_mm) return;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineW;
+      if (dashed) ctx.setLineDash([4, 3]);
+      for (const finger of FINGERS) {
+        const pts = skeletonFk.chains_mm[finger];
+        if (!pts || pts.length < 2) continue;
+        ctx.beginPath();
+        pts.forEach((pt, idx) => {
+          const p = proj(pt);
+          if (idx === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+        });
+        ctx.stroke();
+        if (!dashed) {
+          pts.forEach((pt, idx) => {
+            const p = proj(pt);
+            ctx.fillStyle = idx === pts.length - 1 ? FINGER_COLORS[finger] : "#cbd5e1";
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, idx === pts.length - 1 ? 3.4 : 2.1, 0, Math.PI * 2);
+            ctx.fill();
+          });
+        }
+      }
+      ctx.restore();
+    }
+
+    if (showTarget && fkTarget) {
+      drawSkeleton(fkTarget, "rgba(226, 232, 240, 0.30)", 1.3, true);
+    }
+    if (showSimHand && fkSim) {
+      drawSkeleton(fkSim, "#f97316", 2.0, false);
+      if (fkSim.taxels_mm && simBits) {
+        FINGERS.forEach((finger, fIdx) => {
+          const tPts = fkSim.taxels_mm[finger];
+          if (!tPts) return;
+          const offset = FINGER_SPLITS[fIdx];
+          tPts.forEach((pt, i) => {
+            if (simBits[offset + i] > 0.5) {
+              const p = proj(pt);
+              ctx.fillStyle = "rgba(244, 63, 94, 0.88)";
+              ctx.beginPath(); ctx.arc(p.x, p.y, 2.3, 0, Math.PI * 2); ctx.fill();
+            }
+          });
+        });
+      }
+    }
+    drawSkeleton(fk, "#38bdf8", 2.4, false);
+
+    if (fk.taxels_mm) {
+      FINGERS.forEach((finger, fIdx) => {
+        const tPts = fk.taxels_mm[finger];
+        if (!tPts) return;
+        const offset = FINGER_SPLITS[fIdx];
+        tPts.forEach((pt, i) => {
+          const lit = touchBits && touchBits[offset + i] > 0.5;
+          const p = proj(pt);
+          ctx.fillStyle = lit ? "#10b981" : "rgba(148,163,184,0.20)";
+          ctx.beginPath(); ctx.arc(p.x, p.y, lit ? 2.9 : 1.1, 0, Math.PI * 2); ctx.fill();
+        });
+      });
+    }
+  }
+
+  // ---------- 五指触觉对比热图（支持实机 vs 仿真 XOR 差分） ----------
+  const tactileHitboxes = new WeakMap();
+
+  function renderTactilePanel(canvas, raw115, bits115, mode = "hybrid", simBits115 = null) {
+    if (!canvas || !META) return;
+    const { ctx, w, h } = fitCanvas(canvas);
+    ctx.fillStyle = "#11151d";
+    ctx.fillRect(0, 0, w, h);
+
+    const effectiveMode = (mode === "xor" && !simBits115) ? "hybrid" : mode;
+    const colW = w / 5;
+    const boxes = [];
+    FINGERS.forEach((finger, fIdx) => {
+      const fMeta = META.hardware.fingers[finger];
+      const uv = fMeta.uv_mm;
+      const offset = FINGER_SPLITS[fIdx];
+      const x0 = fIdx * colW;
+
+      if (fIdx > 0) {
+        ctx.strokeStyle = "rgba(255,255,255,0.06)";
+        ctx.beginPath(); ctx.moveTo(x0, 6); ctx.lineTo(x0, h - 6); ctx.stroke();
+      }
+
+      let realLit = 0, simLit = 0;
+      for (let i = 0; i < uv.length; i++) {
+        if (bits115 && bits115[offset + i] > 0.5) realLit++;
+        if (simBits115 && simBits115[offset + i] > 0.5) simLit++;
+      }
+      ctx.textAlign = "center";
+      ctx.fillStyle = FINGER_COLORS[finger];
+      ctx.font = "600 10.5px Inter, sans-serif";
+      ctx.fillText(FINGER_CN[finger], x0 + colW * 0.5, 13);
+      ctx.fillStyle = "#9aa5b6";
+      ctx.font = "9.5px monospace";
+      const hdrTxt = effectiveMode === "xor" ? `实${realLit}/仿${simLit}` : (effectiveMode === "sim" ? `仿${simLit}/${uv.length}` : `${realLit}/${uv.length}`);
+      ctx.fillText(hdrTxt, x0 + colW * 0.5, 25);
+      ctx.textAlign = "left";
+
+      let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+      uv.forEach(([u, v]) => {
+        if (u < minU) minU = u; if (u > maxU) maxU = u;
+        if (v < minV) minV = v; if (v > maxV) maxV = v;
+      });
+      const padX = 10, padTop = 32, padBot = effectiveMode === "xor" ? 20 : 10;
+      const availW = Math.max(20, colW - padX * 2);
+      const availH = Math.max(20, h - padTop - padBot);
+      const sc = Math.min(availW / Math.max(maxU - minU, 1), availH / Math.max(maxV - minV, 1));
+      const cx0 = x0 + colW * 0.5;
+      const cy0 = padTop + availH * 0.5;
+      const midU = (minU + maxU) * 0.5, midV = (minV + maxV) * 0.5;
+      const rad = Math.max(3.3, Math.min(6.0, sc * 1.1));
+
+      uv.forEach(([u, v], i) => {
+        const px = cx0 + (u - midU) * sc;
+        const py = cy0 - (v - midV) * sc;
+        const rawVal = raw115 ? raw115[offset + i] : 0;
+        const bitVal = bits115 ? bits115[offset + i] > 0.5 : false;
+        const sBit = simBits115 ? simBits115[offset + i] > 0.5 : false;
+        const norm = Math.min(1, Math.max(0, rawVal / 500));
+
+        let fill = "#1b2230", stroke = "rgba(255,255,255,0.12)", lw = 0.8;
+        if (effectiveMode === "xor") {
+          if (bitVal && sBit) { fill = "#10b981"; stroke = "#6ee7b7"; lw = 1.4; }
+          else if (sBit && !bitVal) { fill = "#ef4444"; stroke = "#fca5a5"; lw = 1.4; }
+          else if (bitVal && !sBit) { fill = "#38bdf8"; stroke = "#bae6fd"; lw = 1.4; }
+        } else if (effectiveMode === "sim") {
+          fill = sBit ? "#f97316" : "#1b2230";
+        } else if (effectiveMode === "binary") {
+          fill = bitVal ? "#10b981" : "#1b2230";
+        } else {
+          if (norm > 0.02) {
+            const r = Math.round(30 + norm * 220);
+            const g = Math.round(60 + (norm < 0.5 ? norm * 2 * 160 : (1 - norm) * 2 * 160));
+            const b = Math.round(140 * (1 - norm));
+            fill = `rgb(${r},${g},${b})`;
+          }
+          if (effectiveMode === "hybrid" && bitVal) { stroke = "#10b981"; lw = 1.8; }
+        }
+        ctx.fillStyle = fill;
+        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke();
+        boxes.push({ px, py, r: rad + 3, finger, officialId: fMeta.official_ids[i], rawVal, bitVal, sBit });
+      });
+    });
+
+    if (effectiveMode === "xor") {
+      ctx.font = "9.5px sans-serif";
+      const yLeg = h - 6;
+      const items = [
+        ["#10b981", "● 一致(1,1)"],
+        ["#ef4444", "● 仿真过激活(0,1)"],
+        ["#38bdf8", "● 仅实机(1,0)"],
+      ];
+      const gap = 10;
+      const totalW = items.reduce((acc, [, txt]) => acc + ctx.measureText(txt).width, 0) + gap * (items.length - 1);
+      let xLeg = Math.max(6, (w - totalW) * 0.5);
+      items.forEach(([col, txt]) => {
+        ctx.fillStyle = col;
+        ctx.fillText(txt, xLeg, yLeg);
+        xLeg += ctx.measureText(txt).width + gap;
+      });
+    }
+    tactileHitboxes.set(canvas, boxes);
+  }
+
+  function bindTactileHover(canvas, labelEl) {
+    canvas.addEventListener("mousemove", (e) => {
+      const boxes = tactileHitboxes.get(canvas);
+      if (!boxes) return;
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+      const hit = boxes.find((b) => Math.hypot(mx - b.px, my - b.py) <= b.r);
+      if (hit) {
+        labelEl.textContent = `${FINGER_CN[hit.finger]} #${hit.officialId} · 实${hit.bitVal ? 1 : 0}/仿${hit.sBit ? 1 : 0} (ADC ${hit.rawVal.toFixed(0)})`;
+      }
+    });
+  }
+
+  // ---------- 工作区 2：实时监控 ----------
+  function renderLiveFrame(frame) {
+    LAST_LIVE_FRAME = frame;
+    if (LIVE_PAUSED) return;
+
+    const r = frame.resources || {};
+    if ($("live-status-text")) $("live-status-text").textContent = `${frame.mode === "hardware" ? "真机" : "模拟源"} · 20 Hz`;
+    if ($("res-mem")) $("res-mem").textContent = `内存 ${r.mem_used_pct ?? "—"}%`;
+
+    if (r.recording) {
+      $("rec-badge").className = "badge danger";
+      $("rec-badge").textContent = `录制中 ${r.recorded_frames}f`;
+      $("btn-rec-toggle").classList.add("recording");
+      $("btn-rec-toggle").textContent = "停止录制";
+      $("rec-path").textContent = r.record_path || "";
+      $("rec-path").title = r.record_path || "";
+    } else {
+      $("rec-badge").className = "badge neutral";
+      $("rec-badge").textContent = "待机";
+      $("btn-rec-toggle").classList.remove("recording");
+      $("btn-rec-toggle").textContent = "开始录制";
+    }
+
+    if ($("ws-live").classList.contains("active")) {
+      renderHand3D($("live-3d-canvas"), camLive, frame.fk, frame.fk_target, frame.touch_bits_115, {
+        showTarget: $("chk-live-ghost").checked,
+      });
+      renderTactilePanel($("live-tactile-canvas"), frame.touch_raw_115, frame.touch_bits_115, $("live-tactile-mode").value);
+
+      const order = META.hardware.default_policy_joint_order;
+      let satCount = 0;
+      $("live-joint-tbody").innerHTML = order.map((name, i) => {
+        const cur = frame.current_ma[i], err = frame.err_deg[i];
+        const isCrit = Math.abs(cur) >= 570 || Math.abs(err) >= 14;
+        const isWarn = !isCrit && (Math.abs(cur) >= 510 || Math.abs(err) >= 8);
+        if (Math.abs(cur) >= 510) satCount++;
+        return `<tr class="${isCrit ? "danger" : isWarn ? "warn" : ""}">
+          <td>${name.replace("right_", "").replace("_joint", "")}</td>
+          <td class="num">${frame.q_deg[i].toFixed(1)}</td>
+          <td class="num">${frame.target_deg[i].toFixed(1)}</td>
+          <td class="num">${err >= 0 ? "+" : ""}${err.toFixed(1)}</td>
+          <td class="num">${cur.toFixed(0)}</td>
+        </tr>`;
+      }).join("");
+      $("live-sat-badge").textContent = `${satCount} 饱和`;
+      $("live-sat-badge").className = `badge ${satCount > 0 ? "danger" : "neutral"}`;
+    }
+  }
+
+  function connectLiveWS() {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    LIVE_WS = new WebSocket(`${proto}://${location.host}/ws/live`);
+    LIVE_WS.onmessage = (ev) => {
+      try { renderLiveFrame(JSON.parse(ev.data)); } catch (_) {}
+    };
+    LIVE_WS.onclose = () => {
+      if ($("live-status-dot")) $("live-status-dot").className = "status-dot warn";
+      setTimeout(connectLiveWS, 1500);
+    };
+    LIVE_WS.onopen = () => {
+      if ($("live-status-dot")) $("live-status-dot").className = "status-dot ok";
+    };
+  }
+
+  // ---------- 工作区 1：仿真对齐回放 ----------
+  async function loadTrialVault(keepActiveId = null) {
+    const res = await fetch("/api/trials");
+    const data = await res.json();
+    TRIALS = data.trials || [];
+    renderVaultList();
+
+    const sel = $("parity-trial-select");
+    const tactTrials = TRIALS.filter((t) => t.has_tactile && t.num_frames > 0);
+    sel.innerHTML = tactTrials.length
+      ? tactTrials.map((t) => `<option value="${t.trial_id}">${t.title} (${t.num_frames}帧)</option>`).join("")
+      : `<option value="">未发现含触觉的真机包</option>`;
+
+    if (keepActiveId) {
+      await selectTrial(keepActiveId);
+      return;
+    }
+    if (!ACTIVE_TRIAL && TRIALS.length > 0) {
+      const firstObjPaired = TRIALS.find((t) => t.has_sim_object && t.has_tactile && t.num_frames > 0);
+      const firstPaired = firstObjPaired || TRIALS.find((t) => t.has_paired_sim && t.num_frames > 0);
+      const firstValid = firstPaired || TRIALS.find((t) => t.num_frames > 0) || TRIALS[0];
+      await selectTrial(firstValid.trial_id);
+    }
+  }
+
+  function renderVaultList() {
+    const q = ($("vault-search").value || "").toLowerCase();
+    const showEmpty = $("chk-show-empty") && $("chk-show-empty").checked;
+    const list = TRIALS.filter((t) => {
+      if (!showEmpty && t.num_frames === 0) return false;
+      return !q || `${t.title} ${t.task} ${t.object} ${t.anomaly_badges.join(" ")}`.toLowerCase().includes(q);
+    });
+    $("vault-list").innerHTML = list.map((t) => {
+      const active = ACTIVE_TRIAL && ACTIVE_TRIAL.trial_id === t.trial_id ? "active" : "";
+      const simTag = t.has_sim_object
+        ? `<span class="badge ok">已对齐·含3D物体</span>`
+        : (t.has_paired_sim ? `<span class="badge ok">已对齐关节</span>` : `<span class="badge neutral">待仿真复现</span>`);
+      const anomTag = t.anomaly_count > 0
+        ? `<span class="badge warn">${t.anomaly_count} 项异常</span>`
+        : `<span class="badge neutral">正常</span>`;
+      const objCn = SHAPE_CN[t.object] || (t.object === "unloaded" ? "空载扫频" : t.object);
+      return `<div class="vault-item ${active}" data-id="${t.trial_id}">
+        <div class="vault-item-title" title="${t.path}">${t.title}</div>
+        <div class="vault-item-meta mono">${objCn} · ${t.duration_s}s (${t.num_frames}帧)</div>
+        <div class="vault-badges">${simTag}${anomTag}</div>
+      </div>`;
+    }).join("") || `<div class="pane-body muted">当前筛选条件下无试验记录</div>`;
+
+    $("vault-list").querySelectorAll(".vault-item").forEach((el) => {
+      el.addEventListener("click", () => selectTrial(el.dataset.id));
+    });
+  }
+
+  function redrawReplay3D() {
+    if (!ACTIVE_FRAME_DATA) return;
+    renderHand3D(
+      $("replay-3d-canvas"),
+      camReplay,
+      ACTIVE_FRAME_DATA.fk,
+      ACTIVE_FRAME_DATA.fk_target,
+      ACTIVE_FRAME_DATA.touch_bits_115,
+      {
+        showTarget: $("chk-replay-tgt").checked,
+        fkSim: ACTIVE_FRAME_DATA.fk_sim,
+        simBits: ACTIVE_FRAME_DATA.sim_touch_bits_115,
+        simObject: ACTIVE_FRAME_DATA.sim_object,
+        showObject: $("chk-replay-obj").checked,
+        showSimHand: $("chk-replay-sim").checked,
+      }
+    );
+  }
+
+  async function selectTrial(trialId, targetFrame = null) {
+    stopPlay();
+    const res = await fetch(`/api/trials/${encodeURIComponent(trialId)}`);
+    if (!res.ok) return;
+    ACTIVE_TRIAL = await res.json();
+    ACTIVE_FRAME_IDX = 0;
+    SHOW_VIDEO_MODE = false;
+    renderVaultList();
+
+    const objCn = SHAPE_CN[ACTIVE_TRIAL.object] || (ACTIVE_TRIAL.object === "unloaded" ? "空载" : ACTIVE_TRIAL.object);
+    $("replay-title").textContent = `${ACTIVE_TRIAL.title} · ${objCn}`;
+    const scrubber = $("replay-scrubber");
+    scrubber.min = 0;
+    scrubber.max = Math.max(0, ACTIVE_TRIAL.num_frames - 1);
+    scrubber.value = 0;
+
+    // 若已录出 Isaac Sim 视频，显示切换按钮
+    const vidEl = $("replay-sim-video");
+    const vidBtn = $("btn-toggle-video");
+    if (ACTIVE_TRIAL.has_sim_video) {
+      vidEl.src = `/api/trials/${encodeURIComponent(ACTIVE_TRIAL.trial_id)}/video`;
+      vidBtn.style.display = "inline-flex";
+      vidBtn.textContent = "仿真视频";
+    } else {
+      vidBtn.style.display = "none";
+      vidEl.style.display = "none";
+      $("replay-3d-canvas").style.display = "block";
+    }
+
+    $("slice-t0").value = "0.00";
+    $("slice-t1").value = Math.min(3.0, ACTIVE_TRIAL.duration_s).toFixed(2);
+    updateSliceWindowHud();
+
+    // 精简右侧核心对齐指标（仅保留 4 项最关键数字）
+    const sp = ACTIVE_TRIAL.sim_parity_summary;
+    const om = ACTIVE_TRIAL.sim_object_meta;
+    if (ACTIVE_TRIAL.sim_paired_source) {
+      const pRows = [["配对仿真源", ACTIVE_TRIAL.sim_paired_source]];
+      if (sp) {
+        if (sp.taxel_iou != null) {
+          pRows.push(["触觉 IoU / 过激活", `${sp.taxel_iou} · ${sp.area_ratio_sim_over_real}×`]);
+        }
+        if (sp.mean_q_diff_deg != null) {
+          const uTxt = sp.target_align_err_deg != null ? ` (指令偏 ${sp.target_align_err_deg}°)` : "";
+          pRows.push(["关节均差", `${sp.mean_q_diff_deg}°${uTxt}`]);
+        }
+      }
+      if (om) {
+        pRows.push(["仿真交互物体", `${SHAPE_CN[om.shape] || om.shape} Ø${(om.radius_mm * 2).toFixed(0)}×${om.height_mm.toFixed(0)}mm`]);
+      }
+      $("real2sim-parity-tbody").innerHTML = pRows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+    } else {
+      $("real2sim-parity-tbody").innerHTML = `<tr><td colspan="2" class="muted">尚未配对仿真，可点击下方按钮在 RevoLab 中复现</td></tr>`;
+    }
+
+    // 折叠区：初始化元数据
+    const ih = ACTIVE_TRIAL.init_health || {};
+    const ihEntries = Object.entries(ih).filter(([, v]) => v !== null && v !== undefined);
+    $("init-health-tbody").innerHTML = ihEntries.length
+      ? ihEntries.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")
+      : `<tr><td colspan="2" class="muted">无初始化记录</td></tr>`;
+
+    // 精简异常列表（最多展示 6 条高价值片段，带中文类型标签）
+    const anomTypeCn = {
+      init_grasp_error: "初始抓握偏心",
+      joint_tracking_lag: "关节跟踪滞后",
+      current_saturation: "电机电流饱和",
+      tactile_blank: "五指触觉全空",
+      finger_zero_touch: "单指全程零触觉",
+      bus_timing_jitter: "总线通信抖动",
+    };
+    const anoms = (ACTIVE_TRIAL.anomalies || []).slice(0, 6);
+    $("anomaly-list").innerHTML = anoms.length
+      ? anoms.map((a, idx) => `<div class="anomaly-row ${a.severity}" data-idx="${idx}">
+          <div class="mono"><b>${anomTypeCn[a.type] || a.type}</b> · ${a.t_start}s–${a.t_end}s</div>
+          <div class="muted">${a.message}</div>
+        </div>`).join("")
+      : `<div class="muted">未检出明显异常</div>`;
+
+    $("anomaly-list").querySelectorAll(".anomaly-row").forEach((el) => {
+      el.addEventListener("click", () => {
+        const a = anoms[Number(el.dataset.idx)];
+        seekFrame(a.frame_start);
+        $("slice-t0").value = Math.max(0, a.t_start - 0.5).toFixed(2);
+        $("slice-t1").value = Math.min(ACTIVE_TRIAL.duration_s, a.t_end + 0.5).toFixed(2);
+        updateSliceWindowHud();
+      });
+    });
+
+    renderAnomalyBar();
+    renderScopes();
+    if (ACTIVE_TRIAL.num_frames > 0) {
+      // 若有配对物体仿真且未指定帧，默认定位到中段有接触交互的帧（如第 75 帧）方便一眼看到旋转效果
+      const initIdx = targetFrame !== null
+        ? targetFrame
+        : (ACTIVE_TRIAL.has_sim_object && ACTIVE_TRIAL.num_frames > 80 ? 75 : 0);
+      await seekFrame(initIdx);
+    }
+  }
+
+  async function seekFrame(idx) {
+    if (!ACTIVE_TRIAL || ACTIVE_TRIAL.num_frames === 0) return;
+    ACTIVE_FRAME_IDX = Math.max(0, Math.min(idx, ACTIVE_TRIAL.num_frames - 1));
+    $("replay-scrubber").value = ACTIVE_FRAME_IDX;
+    const res = await fetch(`/api/trials/${encodeURIComponent(ACTIVE_TRIAL.trial_id)}/frame/${ACTIVE_FRAME_IDX}`);
+    if (!res.ok) return;
+    ACTIVE_FRAME_DATA = await res.json();
+    $("replay-time-hud").textContent = `${ACTIVE_FRAME_DATA.t_s.toFixed(2)}s / ${ACTIVE_TRIAL.duration_s.toFixed(2)}s (#${ACTIVE_FRAME_IDX})`;
+
+    if (SHOW_VIDEO_MODE && ACTIVE_TRIAL.has_sim_video) {
+      const vid = $("replay-sim-video");
+      if (Number.isFinite(vid.duration) && vid.duration > 0) {
+        vid.currentTime = Math.min(vid.duration, ACTIVE_FRAME_DATA.t_s);
+      }
+    } else {
+      redrawReplay3D();
+    }
+
+    renderTactilePanel(
+      $("replay-tactile-canvas"),
+      ACTIVE_FRAME_DATA.touch_raw_115,
+      ACTIVE_FRAME_DATA.touch_bits_115,
+      $("replay-tactile-mode").value,
+      ACTIVE_FRAME_DATA.sim_touch_bits_115
+    );
+
+    const obj = ACTIVE_FRAME_DATA.sim_object;
+    if (obj) {
+      const spTxt = ACTIVE_FRAME_DATA.sim_obj_speed_rad_s != null
+        ? ` · 转速 ${ACTIVE_FRAME_DATA.sim_obj_speed_rad_s.toFixed(2)} vs 指令 ${(ACTIVE_FRAME_DATA.command_rad_s ?? 0).toFixed(2)} rad/s`
+        : "";
+      const palmTxt = obj.palm_contact ? " · ⚠ 触掌" : "";
+      $("replay-3d-hud").textContent = `青:实机手 · 橙:仿真手 · 金:${SHAPE_CN[obj.shape] || obj.shape} (倾角 ${obj.tilt_deg}°)${spTxt}${palmTxt}`;
+    } else if (ACTIVE_FRAME_DATA.fk_sim) {
+      $("replay-3d-hud").textContent = "青：实机手 · 橙：PhysX 仿真手";
+    } else {
+      $("replay-3d-hud").textContent = "青：实机手（未配对仿真，可用右侧按钮在 RevoLab 复现）";
+    }
+
+    if (ACTIVE_FRAME_DATA.touch_bits_115) {
+      const lit = ACTIVE_FRAME_DATA.touch_bits_115.reduce((a, b) => a + b, 0);
+      if (ACTIVE_FRAME_DATA.sim_touch_bits_115) {
+        const sLit = ACTIVE_FRAME_DATA.sim_touch_bits_115.reduce((a, b) => a + b, 0);
+        $("replay-tactile-summary").textContent = `实${lit}/仿${sLit}`;
+      } else {
+        $("replay-tactile-summary").textContent = `${lit}/115`;
+      }
+    } else {
+      $("replay-tactile-summary").textContent = "无触觉通道";
+    }
+
+    const order = ACTIVE_TRIAL.joint_order;
+    const ranked = ACTIVE_FRAME_DATA.err_deg
+      .map((err, i) => ({
+        name: order[i],
+        q: ACTIVE_FRAME_DATA.q_deg[i],
+        qs: ACTIVE_FRAME_DATA.sim_q_deg ? ACTIVE_FRAME_DATA.sim_q_deg[i] : null,
+        u: ACTIVE_FRAME_DATA.target_deg[i],
+        err,
+      }))
+      .sort((a, b) => Math.abs(b.err) - Math.abs(a.err))
+      .slice(0, 5);
+    $("replay-top-joints").innerHTML = ranked.map((r) => `
+      <tr class="${Math.abs(r.err) >= 12 ? "danger" : Math.abs(r.err) >= 6 ? "warn" : ""}">
+        <td>${r.name.replace("right_", "").replace("_joint", "")}</td>
+        <td class="num">${r.q.toFixed(1)}</td>
+        <td class="num">${r.qs != null ? r.qs.toFixed(1) : "—"}</td>
+        <td class="num">${r.u.toFixed(1)}</td>
+        <td class="num">${r.err >= 0 ? "+" : ""}${r.err.toFixed(1)}</td>
+      </tr>`).join("");
+
+    renderScopes();
+  }
+
+  function renderAnomalyBar() {
+    const canvas = $("scrubber-anomaly-bar");
+    if (!canvas || !ACTIVE_TRIAL) return;
+    const { ctx, w, h } = fitCanvas(canvas);
+    ctx.fillStyle = "#0c0f14";
+    ctx.fillRect(0, 0, w, h);
+    const dur = Math.max(ACTIVE_TRIAL.duration_s, 1e-3);
+    (ACTIVE_TRIAL.anomalies || []).forEach((a) => {
+      const x0 = (a.t_start / dur) * w;
+      const x1 = Math.max(x0 + 3, (a.t_end / dur) * w);
+      ctx.fillStyle = a.severity === "critical" ? "rgba(220,38,38,0.72)" : "rgba(217,119,6,0.6)";
+      ctx.fillRect(x0, 2, x1 - x0, h - 4);
+    });
+  }
+
+  function renderScopes() {
+    const canvas = $("replay-scopes-canvas");
+    if (!canvas || !ACTIVE_TRIAL) return;
+    const { ctx, w, h } = fitCanvas(canvas);
+    ctx.fillStyle = "#0c0f14";
+    ctx.fillRect(0, 0, w, h);
+
+    const s = ACTIVE_TRIAL.series;
+    const ts = s.t_s || [];
+    if (ts.length < 2) return;
+    const dur = Math.max(ts[ts.length - 1], 1e-3);
+    const padL = 52, padR = 12, padT = 6, padB = 14;
+    const plotW = Math.max(20, w - padL - padR);
+    const trackH = (h - padT - padB) / 3;
+
+    const s0 = Number($("slice-t0").value) || 0, s1 = Number($("slice-t1").value) || 0;
+    const sx0 = padL + (Math.min(s0, s1) / dur) * plotW;
+    const sx1 = padL + (Math.max(s0, s1) / dur) * plotW;
+    ctx.fillStyle = "rgba(37, 99, 235, 0.14)";
+    ctx.fillRect(sx0, padT, Math.max(2, sx1 - sx0), h - padT - padB);
+
+    function drawTrack(idx, label, curves, yMaxHint) {
+      const yTop = padT + idx * trackH + 3;
+      const th = trackH - 8;
+      ctx.strokeStyle = "rgba(255,255,255,0.06)";
+      ctx.strokeRect(padL, yTop, plotW, th);
+
+      let ymax = yMaxHint || 1;
+      curves.forEach((c) => c.vals.forEach((v) => { if (Math.abs(v) > ymax) ymax = Math.abs(v); }));
+      const ymin = curves.some((c) => c.vals.some((v) => v < 0)) ? -ymax : 0;
+
+      ctx.fillStyle = "#9aa5b6";
+      ctx.font = "10px monospace";
+      ctx.fillText(label, 4, yTop + 11);
+      ctx.fillText(ymax.toFixed(0), 4, yTop + 23);
+
+      curves.forEach((c) => {
+        ctx.strokeStyle = c.color;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        c.vals.forEach((v, k) => {
+          const x = padL + (ts[k] / dur) * plotW;
+          const y = yTop + th - ((v - ymin) / Math.max(ymax - ymin, 1e-6)) * th;
+          if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      });
+
+      let lx = padL + plotW - 4;
+      ctx.font = "10px sans-serif";
+      ctx.textAlign = "right";
+      for (let ci = curves.length - 1; ci >= 0; ci--) {
+        const c = curves[ci];
+        if (!c.name) continue;
+        ctx.fillStyle = c.color;
+        ctx.fillText(c.name, lx, yTop + 11);
+        lx -= ctx.measureText(c.name).width + 10;
+      }
+      ctx.textAlign = "left";
+    }
+
+    const hasPairedSim = s.thumb_mcp_q_sim_deg && s.thumb_mcp_q_sim_deg.length > 0;
+    if (hasPairedSim) {
+      drawTrack(0, "拇指°", [
+        { name: "目标", vals: s.thumb_mcp_target_deg || [], color: "rgba(226,232,240,0.55)" },
+        { name: "实机", vals: s.thumb_mcp_q_real_deg || [], color: "#38bdf8" },
+        { name: "仿真", vals: s.thumb_mcp_q_sim_deg || [], color: "#f97316" },
+      ], 45);
+    } else {
+      drawTrack(0, "偏差°", [
+        { name: "最大偏差", vals: s.max_abs_err_deg || [], color: "#f59e0b" },
+        { name: "拇指M16", vals: s.thumb_mcp_err_deg || [], color: "#38bdf8" },
+      ], 15);
+    }
+
+    if (s.sim_total_active_taxels && s.sim_total_active_taxels.length) {
+      drawTrack(1, "触觉数", [
+        { name: "仿真触发", vals: s.sim_total_active_taxels, color: "#ef4444" },
+        { name: "实机触发", vals: s.real_total_active_taxels || [], color: "#38bdf8" },
+      ], 30);
+    } else if (s.peak_current_ma && s.peak_current_ma.length) {
+      drawTrack(1, "电流mA", [{ name: "峰值mA", vals: s.peak_current_ma, color: "#f97316" }], 600);
+    } else {
+      const fAct = s.finger_active_taxels || {};
+      drawTrack(1, "触觉数", FINGERS.map((f) => ({ name: FINGER_CN[f], vals: fAct[f] || [], color: FINGER_COLORS[f] })), 10);
+    }
+
+    if (s.sim_obj_speed_rad_s && s.sim_obj_speed_rad_s.length) {
+      drawTrack(2, "转速ωz", [
+        { name: "目标指令", vals: s.command_rad_s || [], color: "rgba(226,232,240,0.55)" },
+        { name: "仿真物体ωz", vals: s.sim_obj_speed_rad_s, color: "#f97316" },
+      ], 1.0);
+    } else {
+      drawTrack(2, "延时ms", [{ name: "通信延时", vals: s.loop_lag_ms || [], color: "#2dd4bf" }], 25);
+    }
+
+    if (ACTIVE_FRAME_DATA) {
+      const cx = padL + (ACTIVE_FRAME_DATA.t_s / dur) * plotW;
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(cx, padT); ctx.lineTo(cx, h - padB); ctx.stroke();
+    }
+  }
+
+  function updateSliceWindowHud() {
+    $("slice-window-hud").textContent = `切片窗：[${Number($("slice-t0").value).toFixed(2)}s, ${Number($("slice-t1").value).toFixed(2)}s]`;
+    renderScopes();
+  }
+
+  function stopPlay() {
+    PLAYING = false;
+    if (PLAY_TIMER) { clearInterval(PLAY_TIMER); PLAY_TIMER = null; }
+    $("btn-play").textContent = "播放";
+  }
+
+  function togglePlay() {
+    if (!ACTIVE_TRIAL || ACTIVE_TRIAL.num_frames <= 1) return;
+    if (PLAYING) { stopPlay(); return; }
+    PLAYING = true;
+    $("btn-play").textContent = "暂停";
+    const speed = Number($("replay-speed").value) || 1.0;
+    const step = Math.max(1, Math.round(ACTIVE_TRIAL.rate_hz / 20));
+    PLAY_TIMER = setInterval(() => {
+      const next = ACTIVE_FRAME_IDX + step;
+      if (next >= ACTIVE_TRIAL.num_frames) { stopPlay(); return; }
+      seekFrame(next);
+    }, Math.max(25, Math.round(50 / speed)));
+  }
+
+  // ---------- RevoLab PhysX 复现桥接 ----------
+  async function loadRevolabStatus() {
+    try {
+      const res = await fetch("/api/revolab/status");
+      REVOLAB_STATUS = await res.json();
+      const el = $("bridge-status");
+      el.textContent = REVOLAB_STATUS.diagnosis_zh;
+      el.style.color = REVOLAB_STATUS.ready ? "#10b981" : "#f59e0b";
+
+      const sel = $("bridge-lt-cfg");
+      const cfgs = REVOLAB_STATUS.available_low_torque_cfgs || [];
+      sel.innerHTML = `<option value="">默认基准环境 (11/19 environment.pt)</option>` +
+        cfgs.slice(-8).reverse().map((c) => `<option value="${c}">${c.split("/").pop()}</option>`).join("");
+    } catch (_) {}
+  }
+
+  async function triggerRevolabReplay(gui) {
+    if (!ACTIVE_TRIAL) return;
+    const el = $("bridge-status");
+    el.style.color = "#9aa5b6";
+    el.textContent = gui ? "正在拉起 Isaac Sim 3D 视口..." : "正在提交 RevoLab PhysX 后台复现...";
+    const res = await fetch("/api/revolab/replay", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        trial_id: ACTIVE_TRIAL.trial_id,
+        mode: $("bridge-mode").value,
+        low_torque_cfg: $("bridge-lt-cfg").value || null,
+        gui,
+        record_video: !gui,
+      }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      el.style.color = "#f87171";
+      el.textContent = d.detail || "启动失败";
+      return;
+    }
+    if (!d.launched) {
+      el.style.color = "#f59e0b";
+      el.textContent = `${d.reason}\n\n重启后可直接执行：\n${d.command}`;
+      return;
+    }
+    el.style.color = "#38bdf8";
+    el.textContent = `复现任务已启动 (${d.job_id})，等待 PhysX 运行完成...`;
+    const timer = setInterval(async () => {
+      const jr = await fetch(`/api/revolab/jobs/${d.job_id}`);
+      const jd = await jr.json();
+      if (jd.status === "running") {
+        el.textContent = `PhysX 运行中 (${d.job_id})...\n${(jd.log_tail || "").split("\n").slice(-2).join("\n")}`;
+      } else {
+        clearInterval(timer);
+        if (jd.status === "completed") {
+          el.style.color = "#10b981";
+          el.textContent = "PhysX 动作复现完成，正在刷新 3D 物体场景与触觉对齐...";
+          await loadTrialVault(ACTIVE_TRIAL.trial_id);
+        } else {
+          el.style.color = "#f87171";
+          el.textContent = `复现退出 (code=${jd.returncode})\n${jd.log_tail || ""}`;
+        }
+      }
+    }, 1500);
+  }
+
+  // ---------- 工作区 3：触觉标定实验 ----------
+  async function runCalibSim() {
+    const finger = $("calib-finger").value;
+    const sigma = Number($("calib-sigma").value) || 1.7;
+    const injectSwap = $("calib-inject-swap").checked;
+    const res = await fetch("/api/calibration/bijection/simulate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ finger, true_psf_sigma_mm: sigma, inject_swap: injectSwap }),
+    });
+    LAST_CALIB_DATA = await res.json();
+    renderCalibResult(LAST_CALIB_DATA);
+  }
+
+  function renderCalibResult(data) {
+    const r = data.result;
+    $("calib-overall-badge").textContent = r.passed ? "检验通过" : "数学门控拦截";
+    $("calib-overall-badge").className = `badge ${r.passed ? "ok" : "danger"}`;
+    $("calib-psf-meta").textContent = `拟合硅胶 PSF σ = ${r.metrics.fitted_psf_sigma_mm} mm (R²=${r.metrics.psf_fit_r2})`;
+
+    const rows = [
+      ["门控 1A · 严格双射", r.gates.bijection ? "通过" : "失败"],
+      ["门控 1B · 最小信噪比", `${r.metrics.min_snr}σ (${r.gates.snr_and_separation ? "通过" : "失败"})`],
+      ["门控 1B · 峰次分离比", `${r.metrics.min_separation_ratio}×`],
+      ["门控 1C · 距离-串扰 r", `${r.metrics.spearman_r_dist_crosstalk} (${r.gates.spatial_monotonicity ? "通过" : "失败"})`],
+      ["拟合硅胶 PSF σ", `${r.metrics.fitted_psf_sigma_mm} mm`],
+      ["按错注入测试", data.injected_swap ? `交换行 ${data.injected_swap.join("↔")}` : "无（干净数据）"],
+    ];
+    $("calib-gates-tbody").innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+    $("calib-flagged").textContent = r.flagged_official_ids.length
+      ? `拦截异常点位 ID: [${r.flagged_official_ids.join(", ")}] — 需重新按压！`
+      : "无异常 — 全部点位通过严格双射与空间单调检验。";
+    $("calib-flagged").style.color = r.flagged_official_ids.length ? "#f87171" : "#10b981";
+
+    renderCalibCAD(r);
+    renderCalibMatrix(data.response_matrix_preview, r);
+  }
+
+  function renderCalibCAD(r) {
+    const canvas = $("calib-cad-canvas");
+    if (!canvas || !META) return;
+    const { ctx, w, h } = fitCanvas(canvas);
+    ctx.fillStyle = "#0c0f14";
+    ctx.fillRect(0, 0, w, h);
+
+    const fMeta = META.hardware.fingers[r.finger];
+    const uv = fMeta.uv_mm;
+    $("calib-cad-meta").textContent = `${FINGER_CN[r.finger]} · ${uv.length}点 · 最小间距 ${fMeta.nn_pitch_min_mm}mm`;
+
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    uv.forEach(([u, v]) => {
+      if (u < minU) minU = u; if (u > maxU) maxU = u;
+      if (v < minV) minV = v; if (v > maxV) maxV = v;
+    });
+    const sc = Math.min((w - 60) / Math.max(maxU - minU, 1), (h - 60) / Math.max(maxV - minV, 1));
+    const midU = (minU + maxU) * 0.5, midV = (minV + maxV) * 0.5;
+    const flaggedSet = new Set(r.flagged_official_ids);
+    const rNode = Math.max(5.8, Math.min(9.2, sc * 1.02));
+
+    uv.forEach(([u, v], i) => {
+      const px = w * 0.5 + (u - midU) * sc;
+      const py = h * 0.5 - (v - midV) * sc;
+      const offId = fMeta.official_ids[i];
+      const bad = flaggedSet.has(offId);
+      ctx.fillStyle = bad ? "rgba(220,38,38,0.35)" : "rgba(16,185,129,0.22)";
+      ctx.strokeStyle = bad ? "#f87171" : "#10b981";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(px, py, rNode, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#e6ebf3";
+      ctx.font = rNode < 7.8 ? "600 8px monospace" : "600 9.5px monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(String(offId), px, py + 3);
+    });
+    ctx.textAlign = "left";
+  }
+
+  function renderCalibMatrix(rawMat, r) {
+    const canvas = $("calib-matrix-canvas");
+    if (!canvas || !rawMat) return;
+    const { ctx, w, h } = fitCanvas(canvas);
+    ctx.fillStyle = "#0c0f14";
+    ctx.fillRect(0, 0, w, h);
+
+    const n = r.n_taxels;
+    const perm = r.sdk_channel_ids_by_official_sensor_id.map((x) => x - 1);
+    const pad = 28;
+    const side = Math.min(w - pad * 2, h - pad * 2);
+    const x0 = (w - side) * 0.5, y0 = (h - side) * 0.5;
+    const cell = side / n;
+
+    let maxV = 1;
+    rawMat.forEach((row) => row.forEach((v) => { if (v > maxV) maxV = v; }));
+
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        const val = rawMat[i][perm[j]] / maxV;
+        ctx.fillStyle = `rgb(${i === j ? Math.round(20 + val * 30) : Math.round(val * 240)},${Math.round(val * 210)},${Math.round(40 + val * 180)})`;
+        ctx.fillRect(x0 + j * cell, y0 + i * cell, Math.max(1, cell - 0.5), Math.max(1, cell - 0.5));
+      }
+    }
+    ctx.strokeStyle = "rgba(255,255,255,0.16)";
+    ctx.strokeRect(x0, y0, side, side);
+    ctx.fillStyle = "#9aa5b6";
+    ctx.font = "10px sans-serif";
+    ctx.fillText("匹配后 SDK 通道顺序 →", x0, y0 - 8);
+    ctx.fillText("对角线 = 严格双射 · 近对角辉光 = 硅胶 PSF", x0, y0 + side + 16);
+  }
+
+  async function runParityDemo() {
+    const trialId = $("parity-trial-select").value;
+    if (!trialId) return;
+    const res = await fetch("/api/calibration/parity/demo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        trial_id: trialId,
+        sim_psf_sigma_mm: Number($("parity-sigma").value) || 1.7,
+        sim_threshold_ratio: Number($("parity-thresh").value) || 0.35,
+      }),
+    });
+    const d = await res.json();
+    const inf = d.inflated_proxy.overall, psf = d.psf_calibrated_proxy.overall;
+    const rows = [
+      ["触觉 IoU (↑)", inf.taxel_iou, psf.taxel_iou],
+      ["触觉 F1 (↑)", inf.taxel_f1, psf.taxel_f1],
+      ["面积比 仿/实 (→1)", inf.area_ratio_sim_over_real, psf.area_ratio_sim_over_real],
+      ["帧均激活 (仿)", inf.mean_active_taxels_sim, psf.mean_active_taxels_sim],
+      ["CoP 误差 mm (↓)", inf.mean_cop_error_mm ?? "—", psf.mean_cop_error_mm ?? "—"],
+    ];
+    $("parity-tbody").innerHTML = rows.map(([m, a, b]) => `<tr><td>${m}</td><td class="num">${a}</td><td class="num">${b}</td></tr>`).join("");
+  }
+
+  // ---------- 事件绑定 ----------
+  function initListeners() {
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".workspace").forEach((w) => w.classList.remove("active"));
+        btn.classList.add("active");
+        $(`ws-${btn.dataset.tab}`).classList.add("active");
+        if (btn.dataset.tab === "replay" && ACTIVE_TRIAL) {
+          setTimeout(() => { renderAnomalyBar(); renderScopes(); if (ACTIVE_FRAME_DATA) seekFrame(ACTIVE_FRAME_IDX); }, 20);
+        }
+        if (btn.dataset.tab === "calib" && LAST_CALIB_DATA) {
+          setTimeout(() => renderCalibResult(LAST_CALIB_DATA), 20);
+        }
+      });
+    });
+
+    bindOrbit($("live-3d-canvas"), camLive, () => {
+      if (LAST_LIVE_FRAME) renderHand3D($("live-3d-canvas"), camLive, LAST_LIVE_FRAME.fk, LAST_LIVE_FRAME.fk_target, LAST_LIVE_FRAME.touch_bits_115, { showTarget: $("chk-live-ghost").checked });
+    });
+    bindOrbit($("replay-3d-canvas"), camReplay, redrawReplay3D);
+    $("chk-replay-obj").addEventListener("change", redrawReplay3D);
+    $("chk-replay-sim").addEventListener("change", redrawReplay3D);
+    $("chk-replay-tgt").addEventListener("change", redrawReplay3D);
+    $("btn-replay-reset-cam").addEventListener("click", () => {
+      camReplay.yaw = -0.82; camReplay.pitch = 0.32; camReplay.zoom = 1.08;
+      redrawReplay3D();
+    });
+    $("btn-toggle-video").addEventListener("click", () => {
+      SHOW_VIDEO_MODE = !SHOW_VIDEO_MODE;
+      $("replay-sim-video").style.display = SHOW_VIDEO_MODE ? "block" : "none";
+      $("replay-3d-canvas").style.display = SHOW_VIDEO_MODE ? "none" : "block";
+      $("btn-toggle-video").textContent = SHOW_VIDEO_MODE ? "返回3D场景" : "仿真视频";
+      if (!SHOW_VIDEO_MODE) redrawReplay3D();
+    });
+
+    $("replay-tactile-mode").addEventListener("change", () => {
+      if (ACTIVE_FRAME_DATA) renderTactilePanel($("replay-tactile-canvas"), ACTIVE_FRAME_DATA.touch_raw_115, ACTIVE_FRAME_DATA.touch_bits_115, $("replay-tactile-mode").value, ACTIVE_FRAME_DATA.sim_touch_bits_115);
+    });
+    bindTactileHover($("live-tactile-canvas"), $("live-tactile-hover"));
+    bindTactileHover($("replay-tactile-canvas"), $("replay-tactile-summary"));
+
+    $("btn-live-reset-cam").addEventListener("click", () => { camLive.yaw = -0.65; camLive.pitch = 0.35; camLive.zoom = 1.0; });
+    $("btn-live-pause").addEventListener("click", () => {
+      LIVE_PAUSED = !LIVE_PAUSED;
+      $("btn-live-pause").textContent = LIVE_PAUSED ? "恢复刷新" : "暂停刷新";
+    });
+    $("btn-live-connect").addEventListener("click", async () => {
+      const res = await fetch("/api/live/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: $("live-mode-select").value,
+          port: $("live-port").value.trim() || null,
+          slave_id: Number($("live-slave").value) || 127,
+        }),
+      });
+      const d = await res.json();
+      $("live-conn-msg").textContent = d.error || d.message || `已连接 ${d.port || d.mode}`;
+      $("live-conn-msg").style.color = d.error ? "#f87171" : "#10b981";
+    });
+
+    $("btn-rec-toggle").addEventListener("click", async () => {
+      const isRec = $("btn-rec-toggle").classList.contains("recording");
+      if (isRec) {
+        await fetch("/api/live/record/stop", { method: "POST" });
+        loadTrialVault();
+      } else {
+        await fetch("/api/live/record/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ task: $("rec-task").value, object_name: $("rec-obj").value }),
+        });
+      }
+    });
+
+    $("btn-th-apply").addEventListener("click", async () => {
+      await fetch(`/api/live/thresholds?on=${encodeURIComponent($("th-on").value)}&off=${encodeURIComponent($("th-off").value)}`, { method: "POST" });
+    });
+
+    async function sendEventTag(label) {
+      const res = await fetch("/api/live/event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label }),
+      });
+      const ev = await res.json();
+      const row = document.createElement("div");
+      row.textContent = `[t=${ev.elapsed_s}s #${ev.frame}] ${ev.label}`;
+      $("live-events-list").prepend(row);
+    }
+    document.querySelectorAll("#ws-live .chip-btn").forEach((b) => {
+      b.addEventListener("click", () => sendEventTag(b.dataset.ev));
+    });
+
+    // 回放与复现控制
+    $("btn-refresh-trials").addEventListener("click", () => loadTrialVault(ACTIVE_TRIAL ? ACTIVE_TRIAL.trial_id : null));
+    $("vault-search").addEventListener("input", renderVaultList);
+    $("chk-show-empty").addEventListener("change", renderVaultList);
+    $("btn-play").addEventListener("click", togglePlay);
+    $("btn-step-prev").addEventListener("click", () => { stopPlay(); seekFrame(ACTIVE_FRAME_IDX - 1); });
+    $("btn-step-next").addEventListener("click", () => { stopPlay(); seekFrame(ACTIVE_FRAME_IDX + 1); });
+    $("replay-scrubber").addEventListener("input", (e) => { stopPlay(); seekFrame(Number(e.target.value)); });
+    $("slice-t0").addEventListener("input", updateSliceWindowHud);
+    $("slice-t1").addEventListener("input", updateSliceWindowHud);
+    $("btn-slice-around").addEventListener("click", () => {
+      if (!ACTIVE_TRIAL || !ACTIVE_FRAME_DATA) return;
+      $("slice-t0").value = Math.max(0, ACTIVE_FRAME_DATA.t_s - 1.5).toFixed(2);
+      $("slice-t1").value = Math.min(ACTIVE_TRIAL.duration_s, ACTIVE_FRAME_DATA.t_s + 1.5).toFixed(2);
+      updateSliceWindowHud();
+    });
+
+    $("replay-scopes-canvas").addEventListener("click", (e) => {
+      if (!ACTIVE_TRIAL || ACTIVE_TRIAL.num_frames === 0) return;
+      const rect = e.target.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 52) / Math.max(10, rect.width - 64)));
+      seekFrame(Math.round(frac * (ACTIVE_TRIAL.num_frames - 1)));
+    });
+
+    $("slice-tag-chips").querySelectorAll(".chip-btn").forEach((b) => {
+      b.addEventListener("click", () => b.classList.toggle("selected"));
+    });
+
+    $("btn-export-slice").addEventListener("click", async () => {
+      if (!ACTIVE_TRIAL) return;
+      const tags = Array.from($("slice-tag-chips").querySelectorAll(".chip-btn.selected")).map((b) => b.dataset.tag);
+      const res = await fetch("/api/slices/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          trial_id: ACTIVE_TRIAL.trial_id,
+          t_start: Number($("slice-t0").value) || 0,
+          t_end: Number($("slice-t1").value) || 1,
+          tags,
+          note: $("slice-note").value.trim(),
+        }),
+      });
+      const d = await res.json();
+      $("slice-export-result").textContent = res.ok
+        ? `已导出切片 -> ${d.slice_dir}\n将摘要发给 AI 即可定向排障：${d.summary_md}`
+        : `导出失败：${d.detail}`;
+    });
+
+    $("btn-run-physx").addEventListener("click", () => triggerRevolabReplay(false));
+    $("btn-run-gui").addEventListener("click", () => triggerRevolabReplay(true));
+
+    $("btn-calib-sim").addEventListener("click", runCalibSim);
+    $("btn-run-parity").addEventListener("click", runParityDemo);
+    $("btn-download-map").addEventListener("click", () => {
+      window.open("/api/calibration/sensor_map.yaml", "_blank");
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+      if ($("ws-live").classList.contains("active")) {
+        const keyMap = { "1": "speed_drop", "2": "edge_jam", "3": "touch_blank", "4": "object_slip", "5": "recovered" };
+        if (keyMap[e.key]) sendEventTag(keyMap[e.key]);
+      } else if ($("ws-replay").classList.contains("active") && ACTIVE_TRIAL) {
+        if (e.key === " ") { e.preventDefault(); togglePlay(); }
+        if (e.key === "ArrowLeft") { stopPlay(); seekFrame(ACTIVE_FRAME_IDX - 1); }
+        if (e.key === "ArrowRight") { stopPlay(); seekFrame(ACTIVE_FRAME_IDX + 1); }
+        if (e.key === "[" && ACTIVE_FRAME_DATA) { $("slice-t0").value = ACTIVE_FRAME_DATA.t_s.toFixed(2); updateSliceWindowHud(); }
+        if (e.key === "]" && ACTIVE_FRAME_DATA) { $("slice-t1").value = ACTIVE_FRAME_DATA.t_s.toFixed(2); updateSliceWindowHud(); }
+      }
+    });
+  }
+
+  async function boot() {
+    const res = await fetch("/api/meta");
+    META = await res.json();
+    initListeners();
+    connectLiveWS();
+    await loadRevolabStatus();
+    await loadTrialVault();
+    await runCalibSim();
+
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.get("tab");
+    if (tab && ["live", "replay", "calib"].includes(tab)) {
+      const btn = document.querySelector(`.tab-btn[data-tab="${tab}"]`);
+      if (btn) btn.click();
+    }
+    const frameParam = params.get("frame");
+    if (frameParam !== null && ACTIVE_TRIAL) {
+      const fIdx = Number(frameParam);
+      if (Number.isFinite(fIdx)) setTimeout(() => seekFrame(fIdx), 80);
+    }
+  }
+
+  boot();
+})();

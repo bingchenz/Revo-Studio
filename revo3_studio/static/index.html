@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Revo3 Studio — U21T 仿真对齐与实时工作台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">R3</span>
+      <span class="brand-title">Revo3 Studio</span>
+      <span class="brand-sub mono">U21T · 21自由度 · 115指尖触觉</span>
+    </div>
+    <nav class="workspace-tabs" role="tablist">
+      <button class="tab-btn active" data-tab="replay" role="tab">仿真对齐回放</button>
+      <button class="tab-btn" data-tab="live" role="tab">实时监控</button>
+      <button class="tab-btn" data-tab="calib" role="tab">触觉标定实验</button>
+    </nav>
+    <div class="topbar-status mono">
+      <span id="live-status-dot" class="status-dot ok"></span>
+      <span id="live-status-text">模拟源 · 20 Hz</span>
+      <span class="sep"></span>
+      <span id="res-mem">内存 —</span>
+    </div>
+  </header>
+
+  <!-- ==================== 工作区 1：仿真对齐回放（默认主视图） ==================== -->
+  <main id="ws-replay" class="workspace active">
+    <aside class="pane pane-left">
+      <div class="pane-head">
+        <h2>试验记录</h2>
+        <div class="toolbar">
+          <label class="toggle-inline" style="font-size:11px;"><input id="chk-show-empty" type="checkbox" />含空包</label>
+          <button id="btn-refresh-trials" class="btn ghost">刷新</button>
+        </div>
+      </div>
+      <div class="pane-body flush">
+        <div class="vault-filter">
+          <input id="vault-search" type="text" placeholder="筛选文件名、物体或异常..." />
+        </div>
+        <div id="vault-list" class="vault-list"></div>
+      </div>
+    </aside>
+
+    <section class="pane pane-center">
+      <div class="pane-head">
+        <h2 id="replay-title">请选择左侧试验记录</h2>
+        <div class="toolbar">
+          <button id="btn-play" class="btn secondary">播放</button>
+          <button id="btn-step-prev" class="btn ghost" title="上一帧 (←)">◀</button>
+          <button id="btn-step-next" class="btn ghost" title="下一帧 (→)">▶</button>
+          <select id="replay-speed">
+            <option value="0.25">0.25×</option>
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1.0×</option>
+            <option value="2">2.0×</option>
+          </select>
+          <span id="replay-time-hud" class="mono">0.00s / 0.00s (#0)</span>
+        </div>
+      </div>
+
+      <div class="replay-body">
+        <div class="scrubber-panel">
+          <div class="scrubber-row">
+            <input id="replay-scrubber" type="range" min="0" max="0" value="0" />
+          </div>
+          <canvas id="scrubber-anomaly-bar" height="12"></canvas>
+          <div class="scrubber-meta mono muted">
+            <span>红/橙色带 = 自动异常区 · 快捷键 [ / ] 设切片窗 · 空格播放</span>
+            <span id="slice-window-hud">切片窗：[0.00s, 0.00s]</span>
+          </div>
+        </div>
+
+        <div class="replay-top-grid">
+          <div class="canvas-wrap small">
+            <div class="subbar">
+              <span class="section-title" style="white-space:nowrap;">3D 交互场景</span>
+              <div class="toolbar">
+                <label class="toggle-inline" style="font-size:11px;"><input id="chk-replay-obj" type="checkbox" checked />物体</label>
+                <label class="toggle-inline" style="font-size:11px;"><input id="chk-replay-sim" type="checkbox" checked />仿真手</label>
+                <label class="toggle-inline" style="font-size:11px;"><input id="chk-replay-tgt" type="checkbox" />目标</label>
+                <button id="btn-replay-reset-cam" class="btn ghost" style="padding:2px 6px;min-height:22px;font-size:11px;">重置</button>
+                <button id="btn-toggle-video" class="btn secondary" style="display:none;padding:2px 6px;min-height:22px;font-size:11px;">仿真视频</button>
+              </div>
+            </div>
+            <div class="scene-stage">
+              <canvas id="replay-3d-canvas"></canvas>
+              <video id="replay-sim-video" class="sim-video" controls muted playsinline style="display:none;"></video>
+              <div id="replay-3d-hud" class="canvas-hud mono">青：实机手 · 橙：PhysX 仿真手 · 金：交互物体</div>
+            </div>
+          </div>
+
+          <div class="tactile-wrap small">
+            <div class="subbar">
+              <span class="section-title" style="white-space:nowrap;">五指触觉</span>
+              <div class="toolbar">
+                <select id="replay-tactile-mode">
+                  <option value="xor" selected>XOR 对比</option>
+                  <option value="hybrid">实机 ADC</option>
+                  <option value="sim">仅仿真</option>
+                </select>
+                <span id="replay-tactile-summary" class="mono muted" style="font-size:11px;white-space:nowrap;">—</span>
+              </div>
+            </div>
+            <canvas id="replay-tactile-canvas"></canvas>
+          </div>
+        </div>
+
+        <div class="scopes-wrap">
+          <div class="subbar">
+            <span id="replay-scopes-title" class="section-title">同步核心波形（点击波形直达对应帧）</span>
+            <span class="mono muted" style="font-size:11px;white-space:nowrap;">蓝区 = AI 故障切片窗</span>
+          </div>
+          <canvas id="replay-scopes-canvas"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <aside class="pane pane-right">
+      <div class="pane-head">
+        <h2>仿真对齐与故障诊断</h2>
+      </div>
+      <div class="pane-body">
+        <div class="section">
+          <div class="section-title">RevoLab 仿真对齐指标</div>
+          <table class="kv-table mono">
+            <tbody id="real2sim-parity-tbody">
+              <tr><td colspan="2" class="muted">当前记录暂未配对仿真</td></tr>
+            </tbody>
+          </table>
+          <div class="replay-bridge-box">
+            <div class="form-row" style="margin-top:8px;">
+              <label>复现模式</label>
+              <select id="bridge-mode">
+                <option value="target" selected>指令开环复现 (target)</option>
+                <option value="kinematic">关节运动学复现 (kinematic)</option>
+                <option value="ensemble">多初态微扰对齐 (ensemble)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>动力学配置</label>
+              <select id="bridge-lt-cfg">
+                <option value="">默认基准环境 (environment.pt)</option>
+              </select>
+            </div>
+            <div class="btn-row">
+              <button id="btn-run-physx" class="btn primary" style="flex:1;">后台 PhysX 复现</button>
+              <button id="btn-run-gui" class="btn secondary">Isaac Sim 视口</button>
+            </div>
+            <div id="bridge-status" class="hint-line mono">正在检测 RevoLab GPU 仿真环境...</div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">关键异常定位（点击跳转）</div>
+          <div id="anomaly-list" class="anomaly-list"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">导出 AI 故障切片</div>
+          <div class="form-row">
+            <label>时间窗 (s)</label>
+            <div class="inline-pair">
+              <input id="slice-t0" type="number" step="0.05" value="0.00" />
+              <input id="slice-t1" type="number" step="0.05" value="3.00" />
+              <button id="btn-slice-around" class="btn ghost">±1.5s</button>
+            </div>
+          </div>
+          <div class="chip-grid" id="slice-tag-chips">
+            <button class="chip-btn" data-tag="joint_lag">关节滞后</button>
+            <button class="chip-btn" data-tag="thumb_0touch">拇指零触觉</button>
+            <button class="chip-btn" data-tag="tactile_overactive">仿真触觉过激活</button>
+            <button class="chip-btn" data-tag="object_tilt_slip">物体倾倒/滑落</button>
+          </div>
+          <textarea id="slice-note" rows="2" placeholder="可选备注（如：第3.7s拇指缺接触但仿真大量过激活）"></textarea>
+          <button id="btn-export-slice" class="btn primary" style="width:100%;">导出 AI 故障切片</button>
+          <div id="slice-export-result" class="export-result mono"></div>
+        </div>
+
+        <details class="details-fold">
+          <summary>展开详情：当前帧 Top-5 关节偏差 &amp; 初始化参数</summary>
+          <div style="margin-top:8px;">
+            <table class="data-table mono">
+              <thead>
+                <tr><th>关节</th><th class="num">实机°</th><th class="num">仿真°</th><th class="num">目标°</th><th class="num">差°</th></tr>
+              </thead>
+              <tbody id="replay-top-joints"></tbody>
+            </table>
+            <div class="section-title" style="margin-top:10px;">初始化元数据</div>
+            <table class="kv-table mono">
+              <tbody id="init-health-tbody"></tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ==================== 工作区 2：实时监控 ==================== -->
+  <main id="ws-live" class="workspace">
+    <aside class="pane pane-left">
+      <div class="pane-head">
+        <h2>硬件接入与录制</h2>
+        <button id="btn-live-pause" class="btn ghost">暂停刷新</button>
+      </div>
+      <div class="pane-body">
+        <div class="section">
+          <div class="section-title">数据源</div>
+          <div class="form-row">
+            <label>模式</label>
+            <select id="live-mode-select">
+              <option value="mock">模拟演示手（无硬件）</option>
+              <option value="hardware">Revo3 U21T 真机串口</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>串口 / ID</label>
+            <div class="inline-pair">
+              <input id="live-port" type="text" placeholder="/dev/ttyUSB0" />
+              <input id="live-slave" type="number" value="127" class="w-64" />
+            </div>
+          </div>
+          <button id="btn-live-connect" class="btn secondary" style="width:100%;">连接 / 切换</button>
+          <div id="live-conn-msg" class="hint-line"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">统一格式录制 (JSONL)</div>
+          <div class="form-row">
+            <label>任务名</label>
+            <input id="rec-task" type="text" value="in_hand_rotation" />
+          </div>
+          <div class="form-row">
+            <label>物体</label>
+            <input id="rec-obj" type="text" value="cylinder_62mm" />
+          </div>
+          <div class="btn-row">
+            <button id="btn-rec-toggle" class="btn primary" style="flex:1;">开始录制</button>
+            <span id="rec-badge" class="badge neutral mono">待机</span>
+          </div>
+          <div id="rec-path" class="hint-line mono path-trunc"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">实时异常打标（快捷键 1–5）</div>
+          <div class="chip-grid">
+            <button class="chip-btn" data-ev="speed_drop">1 转速骤降</button>
+            <button class="chip-btn" data-ev="edge_jam">2 棱角卡滞</button>
+            <button class="chip-btn" data-ev="touch_blank">3 触觉丢灯</button>
+            <button class="chip-btn" data-ev="object_slip">4 物体下滑</button>
+            <button class="chip-btn" data-ev="recovered">5 恢复稳定</button>
+          </div>
+          <div id="live-events-list" class="event-list mono"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">二值滞回阈值 (ADC)</div>
+          <div class="form-row">
+            <label>开 / 关</label>
+            <div class="inline-pair">
+              <input id="th-on" type="number" value="120" step="10" />
+              <input id="th-off" type="number" value="70" step="10" />
+              <button id="btn-th-apply" class="btn secondary">应用</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <section class="pane pane-center">
+      <div class="pane-head">
+        <h2>3D 实机手姿态与五指触觉</h2>
+        <div class="toolbar">
+          <button id="btn-live-reset-cam" class="btn ghost">重置视角</button>
+          <label class="toggle-inline"><input id="chk-live-ghost" type="checkbox" checked />目标虚影</label>
+          <select id="live-tactile-mode">
+            <option value="hybrid">原始 ADC + 二值</option>
+            <option value="binary">仅二值触觉</option>
+            <option value="raw">仅原始 ADC</option>
+          </select>
+        </div>
+      </div>
+      <div class="center-split">
+        <div class="canvas-wrap">
+          <canvas id="live-3d-canvas"></canvas>
+          <div class="canvas-hud mono">拖拽旋转 · 滚轮缩放 · 青：实机关节 · 橙虚线：目标关节</div>
+        </div>
+        <div class="tactile-wrap">
+          <div class="subbar">
+            <span class="section-title">五指 CAD 标定触觉点阵（115 点）</span>
+            <span id="live-tactile-hover" class="mono muted">悬停查看点位与数值</span>
+          </div>
+          <canvas id="live-tactile-canvas"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <aside class="pane pane-right">
+      <div class="pane-head">
+        <h2>21 关节实时状态</h2>
+        <span id="live-sat-badge" class="badge neutral">0 饱和</span>
+      </div>
+      <div class="pane-body flush">
+        <table class="data-table mono">
+          <thead>
+            <tr>
+              <th>关节</th>
+              <th class="num">实测°</th>
+              <th class="num">目标°</th>
+              <th class="num">差°</th>
+              <th class="num">mA</th>
+            </tr>
+          </thead>
+          <tbody id="live-joint-tbody"></tbody>
+        </table>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ==================== 工作区 3：触觉标定实验 ==================== -->
+  <main id="ws-calib" class="workspace">
+    <aside class="pane pane-left">
+      <div class="pane-head">
+        <h2>无损触觉标定与探针</h2>
+      </div>
+      <div class="pane-body">
+        <div class="section">
+          <div class="section-title">Step 1 · 3D 打印探针下载 (STL)</div>
+          <div class="btn-row" style="margin-bottom:6px;">
+            <a class="btn secondary" href="/api/probes/point_1p8mm" download style="flex:1;">Ø1.8mm 点探针</a>
+            <a class="btn secondary" href="/api/probes/spread_6p0mm" download style="flex:1;">Ø6.0mm 扩散针</a>
+          </div>
+          <div class="hint-line">实测拇指最小点距 2.57 mm，四指 3.30 mm；Ø1.8 mm 球头确保单点独立激励。</div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Step 2 · 空间双射与硅胶 PSF 数学检验</div>
+          <div class="form-row">
+            <label>测试手指</label>
+            <select id="calib-finger">
+              <option value="thumb">拇指 (31 点)</option>
+              <option value="index">食指 (21 点)</option>
+              <option value="middle">中指 (21 点)</option>
+              <option value="ring">无名指 (21 点)</option>
+              <option value="little">小指 (21 点)</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>硅胶 PSF σ</label>
+            <input id="calib-sigma" type="number" value="1.7" step="0.1" min="0.5" max="5.0" />
+          </div>
+          <label class="toggle-inline">
+            <input id="calib-inject-swap" type="checkbox" />
+            <span>注入人为按错测试（验证数学门控自动拦截）</span>
+          </label>
+          <button id="btn-calib-sim" class="btn primary" style="width:100%;">运行数学门控检验</button>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Step 3 · 仿真 vs 真机触觉对齐试算</div>
+          <div class="form-row">
+            <label>真机数据包</label>
+            <select id="parity-trial-select"></select>
+          </div>
+          <div class="form-row">
+            <label>PSF σ / 阈值</label>
+            <div class="inline-pair">
+              <input id="parity-sigma" type="number" value="1.7" step="0.1" />
+              <input id="parity-thresh" type="number" value="0.35" step="0.05" />
+            </div>
+          </div>
+          <button id="btn-run-parity" class="btn secondary" style="width:100%;">对比 8mm 过扩散 vs PSF 标定</button>
+          <table class="data-table mono" style="margin-top:8px;">
+            <thead>
+              <tr><th>指标</th><th class="num">旧 8mm</th><th class="num">PSF 标定</th></tr>
+            </thead>
+            <tbody id="parity-tbody">
+              <tr><td colspan="3" class="muted">点击按钮对比二值触觉一致性</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </aside>
+
+    <section class="pane pane-center">
+      <div class="pane-head">
+        <h2>CAD 指尖点位与实测响应矩阵</h2>
+        <span id="calib-psf-meta" class="mono muted">—</span>
+      </div>
+      <div class="calib-center-grid">
+        <div class="calib-box">
+          <div class="subbar">
+            <span class="section-title">CAD 标定引导点阵</span>
+            <span id="calib-cad-meta" class="mono muted">—</span>
+          </div>
+          <canvas id="calib-cad-canvas"></canvas>
+        </div>
+        <div class="calib-box">
+          <div class="subbar">
+            <span class="section-title">重排响应矩阵 R_ij</span>
+            <span class="mono muted">强对角 = 严格双射</span>
+          </div>
+          <canvas id="calib-matrix-canvas"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <aside class="pane pane-right">
+      <div class="pane-head">
+        <h2>数学检验门控</h2>
+        <span id="calib-overall-badge" class="badge neutral">待检测</span>
+      </div>
+      <div class="pane-body">
+        <div class="section">
+          <table class="kv-table mono">
+            <tbody id="calib-gates-tbody"></tbody>
+          </table>
+        </div>
+        <div class="section">
+          <div class="section-title">问题点位定位</div>
+          <div id="calib-flagged" class="mono muted">无异常点位</div>
+        </div>
+        <div class="section">
+          <div class="section-title">导出无损映射配置</div>
+          <button id="btn-download-map" class="btn secondary" style="width:100%;">下载 sensor_map.yaml</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
