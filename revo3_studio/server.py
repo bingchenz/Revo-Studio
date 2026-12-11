@@ -106,6 +106,11 @@ class LiveCalibFingerRequest(BaseModel):
     finger: str
 
 
+class CalibrationPoseRequest(BaseModel):
+    pose: str
+    duration_s: float = 1.0
+
+
 class MockBijectionRequest(BaseModel):
     finger: str = "thumb"
     true_psf_sigma_mm: float = 1.7
@@ -1025,6 +1030,17 @@ def create_app(
         live_calib_sessions.pop(req.finger, None)
         _save_calib_state()
         return {"finger": req.finger, "captured_count": 0}
+
+    @app.post("/api/calibration/hand_pose")
+    async def api_calib_hand_pose(req: CalibrationPoseRequest):
+        try:
+            return await live_mgr.apply_calibration_pose(req.pose, duration_s=req.duration_s)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"姿态控制异常: {exc}")
 
     @app.post("/api/calibration/live/solve")
     def api_calib_live_solve(req: LiveCalibFingerRequest):

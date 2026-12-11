@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Revo3 Studio — U21T 仿真对齐与采数工作台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=036" />
+  <link rel="stylesheet" href="/static/styles.css?v=037" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark">R3</span>
       <span class="brand-title">Revo3 Studio</span>
-      <span class="brand-sub mono">v0.3.6 · U21T 21DoF · 115触觉</span>
+      <span class="brand-sub mono">v0.3.7 · U21T 21DoF · 115触觉</span>
     </div>
     <nav class="workspace-tabs" role="tablist">
       <button class="tab-btn active" data-tab="replay" role="tab">仿真对齐回放</button>
@@ -526,6 +526,12 @@
               <option value="little">小指 (21 点)</option>
             </select>
           </div>
+          <div class="btn-row" style="margin-bottom:4px;">
+            <button id="btn-calib-pose-isolate" class="btn secondary compact-btn" style="flex:1.35;" title="保持当前标定手指伸直，柔顺弯起相邻手指避让两侧孔位（1.0s 软 MIT 慢速到位，需手动点击）">弯起相邻指</button>
+            <button id="btn-calib-pose-open" class="btn ghost bordered-btn compact-btn" style="flex:0.85;" title="五指平缓伸直回 0°">五指伸直</button>
+            <button id="btn-calib-pose-relax" class="btn ghost bordered-btn compact-btn" style="flex:0.8;" title="全指零力矩卸力 (0 mA)，降温防过热">卸力</button>
+          </div>
+          <div id="calib-pose-status" class="hint-line mono" style="margin-top:0;margin-bottom:6px;">姿态：手动触发（切手指不会自动动电机）</div>
           <div class="form-row">
             <label>目标孔 ID</label>
             <div class="inline-pair">
@@ -672,6 +678,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=036"></script>
+  <script src="/static/app.js?v=037"></script>
 </body>
 </html>

@@ -2235,6 +2235,9 @@
       inp.max = maxPt;
       if (Number(inp.value) > maxPt || Number(inp.value) < 1) inp.value = 1;
     }
+    if ($("btn-calib-pose-isolate")) {
+      $("btn-calib-pose-isolate").textContent = finger === "thumb" ? "弯起四指 (测拇指)" : `弯起相邻指 (留${FINGER_CN[finger]})`;
+    }
     renderCalibFingerPills();
     const realRes = CALIB_STATUS && CALIB_STATUS.real_results ? CALIB_STATUS.real_results[finger] : null;
     if (realRes) {
@@ -3171,6 +3174,64 @@
     }
     if ($("btn-calib-hud-capture")) {
       $("btn-calib-hud-capture").addEventListener("click", () => captureLiveCalibPoint(false));
+    }
+    const updateIsolateBtnLabel = () => {
+      const btn = $("btn-calib-pose-isolate");
+      if (!btn || !$("calib-finger")) return;
+      const f = $("calib-finger").value;
+      btn.textContent = f === "thumb" ? "弯起四指 (测拇指)" : `弯起相邻指 (留${FINGER_CN[f]})`;
+    };
+    async function triggerCalibHandPose(pose) {
+      const btns = [$("btn-calib-pose-isolate"), $("btn-calib-pose-open"), $("btn-calib-pose-relax")].filter(Boolean);
+      const st = $("calib-pose-status");
+      btns.forEach((b) => { b.disabled = true; });
+      if (st) {
+        st.style.color = "#38bdf8";
+        st.textContent = pose === "relax" ? "正在下发零力矩卸力..." : `正在平滑移动至【${pose === "open" ? "五指伸直" : FINGER_CN[pose] + "隔离姿态"}】...`;
+      }
+      try {
+        const res = await fetch("/api/calibration/hand_pose", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pose, duration_s: 1.0 }),
+        });
+        const d = await res.json();
+        if (!res.ok) {
+          if (st) {
+            st.style.color = "#f87171";
+            st.textContent = d.detail || "姿态控制失败";
+          }
+          return;
+        }
+        if (st) {
+          st.style.color = pose === "relax" ? "#f59e0b" : "#10b981";
+          const tInfo = d.max_temp_c != null ? ` · 最高温 ${d.max_temp_c}°C` : "";
+          st.textContent = `姿态：${d.label_zh}${tInfo}`;
+        }
+      } catch (err) {
+        if (st) {
+          st.style.color = "#f87171";
+          st.textContent = "姿态控制通信异常: " + err;
+        }
+      } finally {
+        btns.forEach((b) => { b.disabled = false; });
+      }
+    }
+    if ($("calib-finger")) {
+      $("calib-finger").addEventListener("change", updateIsolateBtnLabel);
+      updateIsolateBtnLabel();
+    }
+    if ($("btn-calib-pose-isolate")) {
+      $("btn-calib-pose-isolate").addEventListener("click", () => {
+        const f = $("calib-finger") ? $("calib-finger").value : "index";
+        triggerCalibHandPose(f);
+      });
+    }
+    if ($("btn-calib-pose-open")) {
+      $("btn-calib-pose-open").addEventListener("click", () => triggerCalibHandPose("open"));
+    }
+    if ($("btn-calib-pose-relax")) {
+      $("btn-calib-pose-relax").addEventListener("click", () => triggerCalibHandPose("relax"));
     }
     if ($("btn-calib-hud-skip")) {
       $("btn-calib-hud-skip").addEventListener("click", () => {

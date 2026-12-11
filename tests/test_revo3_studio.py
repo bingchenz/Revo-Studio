@@ -562,3 +562,37 @@ def test_fingertip_drill_jigs_watertight_and_downloadable():
     for route in ("point_1p6mm", "point_1p8mm", "spread_6p0mm", "jig_thumb", "jig_four_finger", "jig_id_map", "jig_cutaway", "specs"):
         resp = client.get(f"/api/probes/{route}")
         assert resp.status_code == 200 and len(resp.content) > 500
+
+
+def test_calibration_isolation_poses_limits_and_endpoint(tmp_path: Path):
+    from revo3_studio.live_source import (
+        LIVE_SDK_LIMITS_LOWER_DEG,
+        LIVE_SDK_LIMITS_UPPER_DEG,
+        VALID_CALIB_POSES,
+        build_calibration_pose_sdk,
+    )
+
+    for pose in VALID_CALIB_POSES:
+        spec = build_calibration_pose_sdk(pose)
+        pos = spec["positions_sdk_deg"]
+        kp = spec["kp"]
+        kd = spec["kd"]
+        assert len(pos) == 21 and len(kp) == 21 and len(kd) == 21
+        for i in range(21):
+            assert LIVE_SDK_LIMITS_LOWER_DEG[i] <= pos[i] <= LIVE_SDK_LIMITS_UPPER_DEG[i]
+            assert 0.0 <= kp[i] <= 2.5
+            assert 0.0 <= kd[i] <= 0.5
+        if pose in ("index", "middle", "ring", "little"):
+            # Thumb stays strictly unactuated (0 mA) to avoid heating thumb_CMR during 4-finger calibration
+            assert all(k == 0.0 for k in kp[16:21])
+        if pose == "relax":
+            assert all(k == 0.0 for k in kp) and all(d == 0.0 for d in kd)
+
+    app = create_app(data_dirs=[], recordings_dir=tmp_path / "recs", slices_dir=tmp_path / "slices")
+    client = TestClient(app)
+    r_ok = client.post("/api/calibration/hand_pose", json={"pose": "index", "duration_s": 1.0})
+    assert r_ok.status_code == 200 and r_ok.json()["applied"] is True
+    r_relax = client.post("/api/calibration/hand_pose", json={"pose": "relax"})
+    assert r_relax.status_code == 200 and r_relax.json()["pose"] == "relax"
+    r_bad = client.post("/api/calibration/hand_pose", json={"pose": "invalid_pose"})
+    assert r_bad.status_code == 400

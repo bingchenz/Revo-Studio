@@ -40,6 +40,98 @@ PALM_PAD_MODULES: tuple[tuple[str, str], ...] = (
 )
 FINGER_SPLITS: tuple[tuple[int, int], ...] = ((0, 31), (31, 52), (52, 73), (73, 94), (94, 115))
 
+# Hardware-verified SDK degree limits on real Revo3 U21T (SDK_JOINT_ORDER, 21 joints)
+LIVE_SDK_LIMITS_LOWER_DEG: tuple[float, ...] = (
+    -30.0, 0.0, 0.0, 0.0,    # little: MPR, MCP, PIP, DIP
+    -25.0, 0.0, 0.0, 0.0,    # ring:   MPR, MCP, PIP, DIP
+    -20.0, 0.0, 0.0, 0.0,    # middle: MPR, MCP, PIP, DIP
+    -10.0, 0.0, 0.0, 0.0,    # index:  MPR, MCP, PIP, DIP
+    0.0, 0.0, 0.0, 0.0, 0.0, # thumb:  MCP, PIP, DIP, CMP, CMR
+)
+LIVE_SDK_LIMITS_UPPER_DEG: tuple[float, ...] = (
+    10.0, 85.0, 85.0, 85.0,
+    20.0, 85.0, 85.0, 85.0,
+    25.0, 85.0, 85.0, 85.0,
+    30.0, 85.0, 85.0, 85.0,
+    60.0, 85.0, 85.0, 110.0, 105.0,
+)
+VALID_CALIB_POSES: tuple[str, ...] = ("thumb", "index", "middle", "ring", "little", "open", "relax")
+POSE_TEMP_ACTUATED_LIMIT_C: float = 75.0
+POSE_TEMP_GLOBAL_LIMIT_C: float = 78.0
+
+
+def build_calibration_pose_sdk(pose: str) -> dict[str, Any]:
+    """Build clamped 21-DoF SDK-order target pose (deg) and soft MIT gains for flank-unobstructed calibration."""
+    if pose not in VALID_CALIB_POSES:
+        raise ValueError(f"Unsupported pose '{pose}'; expected one of {VALID_CALIB_POSES}")
+
+    if pose == "relax":
+        return {
+            "pose": "relax",
+            "label_zh": "零力矩卸力散热 (0 mA)",
+            "positions_sdk_deg": [0.0] * 21,
+            "kp": [0.0] * 21,
+            "kd": [0.0] * 21,
+            "relax_only": True,
+        }
+
+    # Index offsets in SDK_JOINT_ORDER: little=0..3, ring=4..7, middle=8..11, index=12..15, thumb=16..20
+    pos = np.zeros(21, dtype=np.float32)
+    kp = np.full(21, 1.2, dtype=np.float32)
+    kd = np.full(21, 0.12, dtype=np.float32)
+
+    if pose == "open":
+        kp[:] = 1.0
+        kd[:] = 0.12
+        label = "五指伸直复位 (0°)"
+    elif pose == "thumb":
+        # Curl all 4 fingers out of the way; expose thumb pad + index-side flank
+        for base in (0, 4, 8, 12):
+            pos[base : base + 4] = [0.0, 68.0, 68.0, 25.0]
+        pos[16:21] = [5.0, 5.0, 5.0, 22.0, 15.0]
+        kp[16:21] = 1.3
+        kd[16:21] = 0.13
+        label = "拇指隔离姿态（四指弯起避让）"
+    else:
+        four_base = {"little": 0, "ring": 4, "middle": 8, "index": 12}
+        # Keep thumb unactuated (0 mA) to avoid heating thumb_CMR during 4-finger calibration
+        kp[16:21] = 0.0
+        kd[16:21] = 0.0
+        for f_name, base in four_base.items():
+            if f_name == pose:
+                mpr = 6.0 if f_name == "index" else (-6.0 if f_name == "little" else 0.0)
+                pos[base : base + 4] = [mpr, 0.0, 0.0, 0.0]
+                kp[base : base + 4] = 1.6
+                kd[base : base + 4] = 0.15
+            else:
+                # Gently splay curled neighbors slightly away from active finger
+                mpr = 0.0
+                if pose == "index":
+                    mpr = -4.0
+                elif pose == "middle":
+                    mpr = 6.0 if f_name == "index" else -6.0
+                elif pose == "ring":
+                    mpr = 4.0 if f_name in ("index", "middle") else -6.0
+                elif pose == "little":
+                    mpr = 4.0
+                pos[base : base + 4] = [mpr, 68.0, 68.0, 25.0]
+                kp[base : base + 4] = 1.2
+                kd[base : base + 4] = 0.12
+        cn = {"index": "食指", "middle": "中指", "ring": "无名指", "little": "小指"}[pose]
+        label = f"{cn}隔离姿态（相邻指弯起避让，拇指卸力）"
+
+    lo = np.asarray(LIVE_SDK_LIMITS_LOWER_DEG, dtype=np.float32)
+    hi = np.asarray(LIVE_SDK_LIMITS_UPPER_DEG, dtype=np.float32)
+    pos = np.clip(pos, lo, hi)
+    return {
+        "pose": pose,
+        "label_zh": label,
+        "positions_sdk_deg": [round(float(x), 2) for x in pos],
+        "kp": [round(float(x), 3) for x in kp],
+        "kd": [round(float(x), 3) for x in kd],
+        "relax_only": False,
+    }
+
 
 def _load_hardware_sdk(backend: str = "revo3") -> tuple[str, Any]:
     """Import bc-stark-sdk or bc-revo3-sdk matching deploy/revo3/revo3_deploy/sdk_hand_io.py."""
@@ -211,6 +303,9 @@ class LiveRevo3Manager:
         self._last_bus_ms: float = 1.4
         self._bus_ms_history: list[float] = []
         self._sample_lock = asyncio.Lock()
+        self._pose_lock = asyncio.Lock()
+        self.active_calib_pose: str = "open"
+        self._mock_pose_sdk_deg: np.ndarray | None = None
 
         # Live-Tail JSONL state (monitors running policy logs without RS485 contention)
         self.tail_path: Path | None = None
@@ -371,6 +466,7 @@ class LiveRevo3Manager:
             "recording": self.recording,
             "recorded_frames": self._record_frames,
             "record_path": str(self.record_path) if self.record_path else None,
+            "active_calib_pose": self.active_calib_pose,
         }
 
     def apply_sensor_map(self, finger: str, sdk_channel_ids_1based: list[int]) -> None:
@@ -647,6 +743,137 @@ class LiveRevo3Manager:
                         warnings.append(f"触觉数值类型读取失败: {exc}")
 
             return {**base, **details, "warnings": warnings, "ok": len(warnings) == 0}
+
+    async def apply_calibration_pose(self, pose: str, *, duration_s: float = 1.0) -> dict[str, Any]:
+        """Smoothly move adjacent fingers out of the way (soft MIT PD) for unobstructed flank probing."""
+        spec = build_calibration_pose_sdk(pose)
+        dur = float(np.clip(duration_s, 0.4, 3.0))
+
+        if self.mode == "tail":
+            raise RuntimeError("Live-Tail 追踪模式为只读，无法控制灵巧手电机。")
+
+        if self.mode != "hardware" or self._hw_client is None:
+            self.active_calib_pose = pose
+            self._mock_pose_sdk_deg = None if pose in ("open", "relax") else np.asarray(spec["positions_sdk_deg"], dtype=np.float32)
+            return {
+                "applied": True,
+                "mode": self.mode,
+                "pose": pose,
+                "label_zh": spec["label_zh"],
+                "duration_s": 0.0 if spec["relax_only"] else dur,
+                "positions_sdk_deg": spec["positions_sdk_deg"],
+                "max_temp_c": None,
+                "note": "模拟模式下已记录目标隔离姿态（连接真机后生效）。",
+            }
+
+        async with self._pose_lock:
+            client = self._hw_client
+            if client is None:
+                raise RuntimeError("灵巧手未连接，无法执行姿态控制。")
+            mit_fn = getattr(
+                client,
+                "revo3_hand_mit_control" if self.sdk_backend == "revo3" else "revo3_multi_mit_set_all",
+                None,
+            )
+            if mit_fn is None:
+                raise RuntimeError(f"当前 SDK 后端 ({self.sdk_backend}) 未暴露 MIT 柔顺控制接口。")
+
+            status_fn = self._hw_api("v3_get_motor_status_data", "revo3_get_motor_status_data")
+            temp_name = "revo3_get_all_motor_temperatures" if self.sdk_backend == "revo3" else "v3_get_all_motor_temperatures"
+            temp_fn = getattr(client, temp_name, None)
+
+            async with self._sample_lock:
+                st = await status_fn(self.slave_id)
+                q_cur_deg = np.asarray(st.positions, dtype=np.float32).reshape(-1)
+                if q_cur_deg.shape != (21,):
+                    raise RuntimeError(f"电机位置维度异常: {q_cur_deg.shape}")
+                temps = self._last_temps_sdk.copy()
+                if temp_fn is not None:
+                    try:
+                        t_arr = np.asarray(await temp_fn(self.slave_id), dtype=np.float32).reshape(-1)
+                        if t_arr.shape == (21,):
+                            temps = t_arr
+                            self._last_temps_sdk = t_arr
+                    except Exception:
+                        pass
+
+            finite_temps = temps[np.isfinite(temps)]
+            max_temp = round(float(finite_temps.max()), 1) if len(finite_temps) else None
+            zeros_21 = [0.0] * 21
+
+            if spec["relax_only"]:
+                async with self._sample_lock:
+                    await mit_fn(
+                        self.slave_id,
+                        zeros_21,
+                        zeros_21,
+                        q_cur_deg.tolist(),
+                        zeros_21,
+                        zeros_21,
+                    )
+                self.active_calib_pose = "relax"
+                return {
+                    "applied": True,
+                    "mode": "hardware",
+                    "pose": "relax",
+                    "label_zh": spec["label_zh"],
+                    "duration_s": 0.0,
+                    "positions_sdk_deg": [round(float(x), 2) for x in q_cur_deg],
+                    "max_temp_c": max_temp,
+                    "note": "已下发全指零刚度卸力 (kp=0, kd=0, 0 mA)，可安全降温。",
+                }
+
+            kp_arr = np.asarray(spec["kp"], dtype=np.float32)
+            kd_arr = np.asarray(spec["kd"], dtype=np.float32)
+
+            # Thermal interlock before any active motion
+            if len(finite_temps):
+                if float(finite_temps.max()) >= POSE_TEMP_GLOBAL_LIMIT_C:
+                    hot_i = int(np.nanargmax(temps))
+                    raise RuntimeError(
+                        f"全局过温保护：{SDK_JOINT_ORDER[hot_i]} 已达 {temps[hot_i]:.1f}°C (≥ {POSE_TEMP_GLOBAL_LIMIT_C:.0f}°C)，已拦截运动，请先点「卸力散热」降温。"
+                    )
+                for i in range(21):
+                    if kp_arr[i] > 0.0 and np.isfinite(temps[i]) and float(temps[i]) >= POSE_TEMP_ACTUATED_LIMIT_C:
+                        raise RuntimeError(
+                            f"过温保护：驱动电机 {SDK_JOINT_ORDER[i]} 已达 {temps[i]:.1f}°C (≥ {POSE_TEMP_ACTUATED_LIMIT_C:.0f}°C)，已拦截运动，请先点「卸力散热」降温。"
+                        )
+
+            # Keep unactuated (kp==0) joints pinned at measured position so controller sees 0 error & 0 torque
+            target_deg = np.asarray(spec["positions_sdk_deg"], dtype=np.float32)
+            target_deg = np.where(kp_arr > 0.0, target_deg, q_cur_deg)
+
+            steps = max(12, int(round(dur * 25.0)))
+            dt = dur / steps
+            kp_list = kp_arr.tolist()
+            kd_list = kd_arr.tolist()
+
+            for s in range(1, steps + 1):
+                alpha = 0.5 * (1.0 - math.cos(math.pi * s / steps))
+                q_step = q_cur_deg + alpha * (target_deg - q_cur_deg)
+                async with self._sample_lock:
+                    await mit_fn(
+                        self.slave_id,
+                        kp_list,
+                        kd_list,
+                        q_step.tolist(),
+                        zeros_21,
+                        zeros_21,
+                    )
+                if s < steps:
+                    await asyncio.sleep(dt)
+
+            self.active_calib_pose = pose
+            return {
+                "applied": True,
+                "mode": "hardware",
+                "pose": pose,
+                "label_zh": spec["label_zh"],
+                "duration_s": dur,
+                "positions_sdk_deg": [round(float(x), 2) for x in target_deg],
+                "max_temp_c": max_temp,
+                "note": f"已平滑到位（{dur:.1f}s 软 MIT 柔顺保持，最高温 {max_temp}°C）；标定完建议点「五指伸直」或「卸力散热」。",
+            }
 
     def _reset_stream_buffers(self, *, clear_baseline: bool = True) -> None:
         self._recent_raw_115.clear()
