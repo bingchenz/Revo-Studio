@@ -105,7 +105,7 @@
   let LAST_SLICE_SUMMARY_PATH = "";
   let CALIB_CAD_HITBOXES = [];
 
-  const autoLatch = { armed: true, holdStartMs: 0, busy: false };
+  const autoLatch = { armed: true, holdStartMs: 0, busy: false, lastCaptureMs: 0, lastCaptureMsg: "" };
   const camLive = { ...CAM_PRESETS.reset, dragging: false, lx: 0, ly: 0 };
   const camReplay = { ...CAM_PRESETS.reset, dragging: false, lx: 0, ly: 0 };
 
@@ -1033,6 +1033,76 @@
     }).join("");
   }
 
+  function renderCalibLiveBars(finger, vals, th, top1, sepRatio) {
+    const canvas = $("calib-live-bars-canvas");
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = canvas.clientWidth || 640;
+    const h = canvas.clientHeight || 96;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const n = vals.length;
+    if (!n) return;
+    const padL = 34, padR = 10, padT = 14, padB = 18;
+    const pw = Math.max(40, w - padL - padR);
+    const ph = Math.max(24, h - padT - padB);
+    const yMax = Math.max(th * 2.5, top1.val * 1.15, 300);
+
+    // Threshold lines (trigger ON and release OFF = 0.45*th)
+    const yTh = padT + ph * (1 - Math.min(1, th / yMax));
+    const yRel = padT + ph * (1 - Math.min(1, (th * 0.45) / yMax));
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = "rgba(16, 185, 129, 0.75)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padL, yTh); ctx.lineTo(w - padR, yTh); ctx.stroke();
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+    ctx.beginPath(); ctx.moveTo(padL, yRel); ctx.lineTo(w - padR, yRel); ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "10px monospace";
+    ctx.textAlign = "right";
+    ctx.fillText(String(Math.round(th)), padL - 4, yTh + 3);
+    ctx.fillText("0", padL - 4, padT + ph + 3);
+
+    const step = pw / n;
+    const bw = Math.max(4, step * 0.68);
+    for (let i = 0; i < n; i++) {
+      const v = Math.max(0, Number(vals[i]) || 0);
+      const bh = Math.min(ph, (v / yMax) * ph);
+      const x = padL + i * step + (step - bw) * 0.5;
+      const y = padT + ph - bh;
+      const isTop = (i + 1) === top1.ch;
+      let fill = "#334155";
+      if (v >= th) fill = (isTop && sepRatio >= 1.5) ? "#10b981" : "#f59e0b";
+      else if (v >= th * 0.45) fill = "#38bdf8";
+      else if (v >= 10) fill = "#475569";
+
+      ctx.fillStyle = fill;
+      ctx.fillRect(x, y, bw, Math.max(1, bh));
+      if (v >= 20) {
+        ctx.fillStyle = isTop ? "#f8fafc" : "#cbd5e1";
+        ctx.font = "9.5px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(String(Math.round(v)), x + bw * 0.5, Math.max(10, y - 3));
+      }
+      ctx.fillStyle = isTop && v >= 20 ? "#fde047" : "#94a3b8";
+      ctx.font = "9.5px monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(String(i + 1), x + bw * 0.5, h - 5);
+    }
+    if ($("calib-bars-meta")) {
+      $("calib-bars-meta").textContent = `${FINGER_CN[finger]} ${n} 路 SDK 原始 ΔADC · 峰值 ${top1.val.toFixed(0)} @SDK#${top1.ch}`;
+    }
+  }
+
   function updateCalibLivePeak(frame) {
     if (!$("ws-calib") || !$("ws-calib").classList.contains("active")) return;
     const finger = $("calib-finger") ? $("calib-finger").value : "thumb";
@@ -1042,9 +1112,12 @@
     const vec = frame.touch_delta_sdk_115 || frame.touch_delta_115 || frame.touch_raw_115;
     if (!vec || vec.length < s1) return;
 
+    const slice = [];
     const ranked = [];
     for (let i = s0; i < s1; i++) {
-      ranked.push({ ch: i - s0 + 1, val: Number(vec[i]) || 0 });
+      const v = Number(vec[i]) || 0;
+      slice.push(v);
+      ranked.push({ ch: i - s0 + 1, val: v });
     }
     ranked.sort((a, b) => b.val - a.val);
     const top1 = ranked[0] || { ch: 1, val: 0 };
@@ -1053,15 +1126,22 @@
     const sepRatio = top1.val / Math.max(top2.val, 1.0);
 
     const th = Math.max(20, Number($("auto-latch-th") ? $("auto-latch-th").value : 120) || 120);
+    const relTh = th * 0.45;
+    const isHw = frame.mode === "hardware";
+    const baseOk = Boolean(frame.resources && frame.resources.baseline_active);
+    const ptId = Number($("calib-point-id") ? $("calib-point-id").value : 1) || 1;
+    const autoOn = Boolean($("chk-auto-latch") && $("chk-auto-latch").checked);
+    const holdMs = 350;
+
+    renderCalibLiveBars(finger, slice, th, top1, sepRatio);
+
     const pct = Math.min(100, Math.max(0, (top1.val / (th * 2.2)) * 100));
     if ($("calib-peak-fill")) {
       $("calib-peak-fill").style.width = `${pct.toFixed(1)}%`;
       $("calib-peak-fill").style.background = top1.val >= th ? (sepRatio >= 1.5 ? "#10b981" : "#f59e0b") : "#38bdf8";
     }
     if ($("calib-live-readout")) {
-      const armTxt = ($("chk-auto-latch") && $("chk-auto-latch").checked)
-        ? (autoLatch.armed ? " · 自动锁存就绪" : " · 请松开探针复归")
-        : "";
+      const armTxt = autoOn ? (autoLatch.armed ? " · 自动锁存就绪" : " · 请松开探针复归") : "";
       const sepTxt = top1.val >= 25 ? ` · 分离比 ${sepRatio.toFixed(1)}×` : "";
       $("calib-live-readout").textContent = `${FINGER_CN[finger]} 峰值 ${top1.val.toFixed(0)} ΔADC @SDK#${top1.ch}${sepTxt}${armTxt}`;
     }
@@ -1077,25 +1157,96 @@
       }
     }
 
-    // Single-operator hands-free Auto-Latch state machine
-    if ($("chk-auto-latch") && $("chk-auto-latch").checked && !autoLatch.busy) {
-      const now = performance.now();
-      if (!autoLatch.armed) {
-        if (top1.val < th * 0.45) {
-          autoLatch.armed = true;
-          autoLatch.holdStartMs = 0;
-        }
-      } else if (top1.val >= th) {
+    // Single-operator hands-free Auto-Latch state machine (strictly hardware-only!)
+    const now = performance.now();
+    let holdProgress = 0;
+    if (!autoLatch.armed && top1.val < relTh) {
+      autoLatch.armed = true;
+      autoLatch.holdStartMs = 0;
+    }
+    if (isHw && autoOn && !autoLatch.busy) {
+      if (autoLatch.armed && top1.val >= th) {
         if (!autoLatch.holdStartMs) autoLatch.holdStartMs = now;
-        if (now - autoLatch.holdStartMs >= 300) {
+        const elapsed = now - autoLatch.holdStartMs;
+        holdProgress = Math.min(100, (elapsed / holdMs) * 100);
+        if (elapsed >= holdMs) {
           autoLatch.armed = false;
           autoLatch.holdStartMs = 0;
           autoLatch.busy = true;
           captureLiveCalibPoint(true).finally(() => { autoLatch.busy = false; });
         }
-      } else {
+      } else if (autoLatch.armed) {
         autoLatch.holdStartMs = 0;
       }
+    } else if (!autoOn) {
+      autoLatch.holdStartMs = 0;
+    }
+
+    // Traffic-Light Calibration Action HUD
+    const hud = $("calib-action-hud");
+    if (hud) {
+      const tEl = $("calib-hud-title");
+      const sEl = $("calib-hud-sub");
+      const pEl = $("calib-hud-progress");
+      const btnHw = $("btn-calib-quick-hw");
+      const btnBs = $("btn-calib-quick-base");
+      const btnCp = $("btn-calib-hud-capture");
+      const justCaptured = (now - autoLatch.lastCaptureMs) < 1300;
+
+      btnHw.style.display = isHw ? "none" : "";
+      btnBs.style.display = (isHw && !baseOk) ? "" : "none";
+      btnCp.style.display = (isHw && !autoOn && top1.val >= th) ? "" : "none";
+
+      let cls = "state-idle";
+      if (!isHw) {
+        cls = "state-danger";
+        tEl.textContent = "⚠️ 当前为模拟演示源（假数据在自动跳动）— 请先连接真机再标定！";
+        sEl.textContent = "点击右侧「一键连真机 (/dev/ttyUSB0)」切到真实灵巧手，空载数值将归零静止。";
+        pEl.style.width = "0%";
+      } else if (!autoLatch.armed) {
+        cls = justCaptured ? "state-ok" : "state-release";
+        tEl.textContent = justCaptured && autoLatch.lastCaptureMsg
+          ? `${autoLatch.lastCaptureMsg} — 请立刻抬起探针！`
+          : `🔵 请松开探针回落至 < ${Math.round(relTh)} ΔADC，解锁下一孔【${FINGER_CN[finger]} · 孔 #${ptId}】`;
+        sEl.textContent = `当前读数 ${top1.val.toFixed(0)} ΔADC（松手彻底脱离后自动准备下一孔，防止重复误录）`;
+        pEl.style.width = "100%";
+        pEl.style.background = "#38bdf8";
+      } else if (justCaptured && top1.val < th) {
+        cls = "state-ok";
+        tEl.textContent = `${autoLatch.lastCaptureMsg} → 请按下一孔【${FINGER_CN[finger]} · 孔 #${ptId}】`;
+        sEl.textContent = `空载已复归 (${top1.val.toFixed(0)} ΔADC) · ${autoOn ? "自动锁存就绪：下压稳住 0.35s 自动录入" : "压过阈值变绿后按空格键录入"}`;
+        pEl.style.width = "0%";
+      } else if (top1.val >= th) {
+        if (autoOn) {
+          cls = "state-holding";
+          const quality = sepRatio >= 1.5 ? `单点干净 (${sepRatio.toFixed(1)}×)` : `串扰偏高 (${sepRatio.toFixed(1)}×，请摆正垂直孔轴)`;
+          tEl.textContent = `⏳ 检测到按压【${FINGER_CN[finger]} · 孔 #${ptId}】— 稳住别晃 (${Math.round(holdProgress)}%)`;
+          sEl.textContent = `主通道 SDK#${top1.ch} = ${top1.val.toFixed(0)} ΔADC · ${quality} · 满 0.35 秒自动滴声录入`;
+          pEl.style.width = `${holdProgress.toFixed(0)}%`;
+          pEl.style.background = sepRatio >= 1.5 ? "#10b981" : "#f59e0b";
+        } else {
+          cls = sepRatio >= 1.5 ? "state-ready" : "state-warn";
+          tEl.textContent = sepRatio >= 1.5
+            ? `🟢 接触稳定！请现在按【空格键】录入【${FINGER_CN[finger]} · 孔 #${ptId}】`
+            : `🟡 接触过阈值但串扰偏高 (${sepRatio.toFixed(1)}×) — 调垂直后按【空格键】录入孔 #${ptId}`;
+          sEl.textContent = `主通道 SDK#${top1.ch} = ${top1.val.toFixed(0)} ΔADC · 录入后松开探针即可自动跳下一孔`;
+          pEl.style.width = "100%";
+          pEl.style.background = sepRatio >= 1.5 ? "#10b981" : "#f59e0b";
+        }
+      } else if (!baseOk) {
+        cls = "state-warn";
+        tEl.textContent = `🟡 真机已连 · 建议先悬空手指点「一键采空载基线」，再按【${FINGER_CN[finger]} · 孔 #${ptId}】`;
+        sEl.textContent = `当前未扣零峰值 ${top1.val.toFixed(0)} / 触发阈值 ${th} ΔADC（也可直接下压标定）`;
+        pEl.style.width = `${Math.min(100, (top1.val / th) * 100).toFixed(0)}%`;
+        pEl.style.background = "#f59e0b";
+      } else {
+        cls = "state-idle";
+        tEl.textContent = `👉 准备就绪：请用 Ø1.6mm 探针垂直轻压【${FINGER_CN[finger]} · 孔 #${ptId}】`;
+        sEl.textContent = `空载平稳 (${top1.val.toFixed(0)} / 阈值 ${th} ΔADC) · ${autoOn ? "自动锁存已开：压过阈值稳住 0.35s 滴声自动录入" : "手动模式：压过阈值变绿后按空格键录入"}`;
+        pEl.style.width = `${Math.min(100, (top1.val / th) * 100).toFixed(0)}%`;
+        pEl.style.background = "#38bdf8";
+      }
+      hud.className = `calib-hud ${cls}`;
     }
   }
 
@@ -2116,6 +2267,9 @@
       return;
     }
     playBeep(fromAutoLatch ? 1046 : 880, 85);
+    autoLatch.armed = false;
+    autoLatch.lastCaptureMs = performance.now();
+    autoLatch.lastCaptureMsg = `✅ 已录入【${FINGER_CN[finger]} · 孔 #${d.official_sensor_id}】（命中 SDK#${d.peak_channel_1based}，峰值 ${d.peak_max}）`;
     st.style.color = "#10b981";
     st.textContent = `${FINGER_CN[finger]} #${d.official_sensor_id} 已捕获${fromAutoLatch ? " [自动锁存]" : ""}（峰值 ${d.peak_max} @SDK#${d.peak_channel_1based}）· 进度 ${d.captured_count}/${d.total_taxels}`;
 
@@ -2878,6 +3032,48 @@
           el.textContent = d.detail || "回填失败";
         }
       });
+    }
+    if ($("btn-calib-quick-hw")) {
+      $("btn-calib-quick-hw").addEventListener("click", async () => {
+        const btn = $("btn-calib-quick-hw");
+        btn.disabled = true;
+        btn.textContent = "正在连接 /dev/ttyUSB0...";
+        try {
+          const res = await fetch("/api/live/mode", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: "hardware",
+              port: "/dev/ttyUSB0",
+              slave_id: 127,
+              baudrate: 5000000,
+              backend: "revo3",
+            }),
+          });
+          const d = await res.json();
+          if (d.connected) {
+            if ($("live-mode-select")) $("live-mode-select").value = "hardware";
+            if ($("live-port")) $("live-port").value = d.port || "/dev/ttyUSB0";
+            if ($("live-hw-fields")) $("live-hw-fields").style.display = "";
+            await refreshCalibStatus();
+          } else {
+            alert(d.error || "连接 /dev/ttyUSB0 失败，请到「实时监控与录数」页检查串口路径。");
+          }
+        } catch (err) {
+          alert("连接异常: " + err);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "一键连真机 (/dev/ttyUSB0)";
+        }
+      });
+    }
+    if ($("btn-calib-quick-base")) {
+      $("btn-calib-quick-base").addEventListener("click", () => {
+        if ($("btn-calib-baseline")) $("btn-calib-baseline").click();
+      });
+    }
+    if ($("btn-calib-hud-capture")) {
+      $("btn-calib-hud-capture").addEventListener("click", () => captureLiveCalibPoint(false));
     }
     $("btn-download-map").addEventListener("click", async () => {
       const stRes = await fetch("/api/calibration/status");

@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Revo3 Studio — U21T 仿真对齐与采数工作台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=033" />
+  <link rel="stylesheet" href="/static/styles.css?v=034" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark">R3</span>
       <span class="brand-title">Revo3 Studio</span>
-      <span class="brand-sub mono">v0.3.3 · U21T 21DoF · 115触觉</span>
+      <span class="brand-sub mono">v0.3.4 · U21T 21DoF · 115触觉</span>
     </div>
     <nav class="workspace-tabs" role="tablist">
       <button class="tab-btn active" data-tab="replay" role="tab">仿真对齐回放</button>
@@ -586,6 +586,18 @@
         <div class="wiz-step" data-step="3">③ 三重数学门控</div>
         <div class="wiz-step" data-step="4">④ 导出真机映射</div>
       </div>
+      <div id="calib-action-hud" class="calib-hud state-idle">
+        <div class="calib-hud-main">
+          <div id="calib-hud-title" class="calib-hud-title">正在连接数据源...</div>
+          <div id="calib-hud-sub" class="calib-hud-sub mono">等待实时触觉帧</div>
+          <div class="calib-hud-bar"><div id="calib-hud-progress"></div></div>
+        </div>
+        <div class="calib-hud-actions">
+          <button id="btn-calib-quick-hw" class="btn primary compact-btn" style="display:none;" title="直接连接 /dev/ttyUSB0（5Mbps, slave=127）并切到真机模式">一键连真机 (/dev/ttyUSB0)</button>
+          <button id="btn-calib-quick-base" class="btn secondary compact-btn" style="display:none;" title="悬空五指扣零基线（20帧）">一键采空载基线</button>
+          <button id="btn-calib-hud-capture" class="btn secondary compact-btn" style="display:none;" title="也可直接按空格键录入当前孔">录入当前孔 (空格)</button>
+        </div>
+      </div>
       <div class="pane-head">
         <h2>CAD 引导点阵与响应矩阵（点击点位可直接切换/重采）</h2>
         <span id="calib-psf-meta" class="mono muted">等待实测采集或导入矩阵</span>
@@ -605,6 +617,13 @@
           </div>
           <canvas id="calib-matrix-canvas"></canvas>
         </div>
+      </div>
+      <div id="calib-bars-panel" class="calib-bars-panel">
+        <div class="subbar">
+          <span id="calib-bars-title" class="section-title">当前手指全通道实时 ΔADC（绿=主通道达标 · 橙=串扰偏高 · 虚线=触发/松手阈值）</span>
+          <span id="calib-bars-meta" class="mono muted">—</span>
+        </div>
+        <canvas id="calib-live-bars-canvas"></canvas>
       </div>
     </section>
 
@@ -645,6 +664,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=033"></script>
+  <script src="/static/app.js?v=034"></script>
 </body>
 </html>
