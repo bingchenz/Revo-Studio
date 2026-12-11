@@ -84,7 +84,7 @@
           "datum_safe_radius_mm": 3.9,
           "pitch_mm": 0.25
         },
-        "elapsed_s": 2.2,
+        "elapsed_s": 1.91,
         "vertices": 95880,
         "triangles": 191880,
         "is_watertight": true,
@@ -99,21 +99,21 @@
         ]
       },
       "verification": {
-        "sweep_min_clearance_mm": 0.411,
-        "sweep_min_sdf_mm": 0.533,
+        "sweep_min_clearance_mm": 0.424,
+        "sweep_min_sdf_mm": 0.552,
         "sweep_penetrations": 0,
-        "datum_land_min_clearance_mm": 0.411,
-        "datum_land_p05_clearance_mm": 0.526,
-        "sensor_zone_min_clearance_mm": 0.978,
-        "sensor_zone_p05_clearance_mm": 1.068,
-        "sensor_zone_median_clearance_mm": 1.177,
+        "datum_land_min_clearance_mm": 0.424,
+        "datum_land_p05_clearance_mm": 0.527,
+        "sensor_zone_min_clearance_mm": 0.974,
+        "sensor_zone_p05_clearance_mm": 1.063,
+        "sensor_zone_median_clearance_mm": 1.173,
         "worst_taxel_standoff": {
-          "id": 18,
-          "min_gap_mm": 0.98
+          "id": 23,
+          "min_gap_mm": 0.977
         },
         "pip_clearance": {
           "q=-10deg": {
-            "min_dist_mm": 1.83,
+            "min_dist_mm": 1.82,
             "penetrations": 0
           },
           "q=+0deg": {
@@ -121,19 +121,19 @@
             "penetrations": 0
           },
           "q=+15deg": {
-            "min_dist_mm": 2.04,
+            "min_dist_mm": 2.03,
             "penetrations": 0
           },
           "q=+30deg": {
-            "min_dist_mm": 2.02,
+            "min_dist_mm": 2.03,
             "penetrations": 0
           }
         },
         "probe_1p6mm_blocked_taxels": [],
-        "min_probe_1p6mm_radial_clearance_mm": 0.226,
+        "min_probe_1p6mm_radial_clearance_mm": 0.228,
         "probe_1p8mm_blocked_taxels": [],
-        "min_probe_radial_clearance_mm": 0.226,
-        "min_probe_1p8mm_radial_clearance_mm": 0.126,
+        "min_probe_radial_clearance_mm": 0.228,
+        "min_probe_1p8mm_radial_clearance_mm": 0.128,
         "max_probe_reach_depth_mm": 5.56,
         "open_rim_holes": []
       }
@@ -141,21 +141,21 @@
     "jig_four_finger_21pt": {
       "filename": "revo3_jig_four_finger_21pt.stl",
       "path": "revo3_jig_four_finger_21pt.stl",
-      "triangles": 196060,
-      "volume_mm3": 3707.52,
+      "triangles": 167768,
+      "volume_mm3": 3104.53,
       "bbox_mm": [
-        25.13,
-        27.67,
-        30.37
+        23.95,
+        26.38,
+        26.12
       ],
-      "size_mb": 9.35,
+      "size_mb": 8.0,
       "build": {
         "params": {
           "name": "four_finger_21pt",
           "clearance_mm": 0.35,
           "sensor_clearance_mm": 0.9,
           "wall_mm": 1.85,
-          "z_skirt_mm": 3.0,
+          "z_skirt_mm": 7.2,
           "hole_diameter_mm": 2.2,
           "countersink_mm": 0.25,
           "slot_width_mm": 4.6,
@@ -166,57 +166,57 @@
           "datum_safe_radius_mm": 3.9,
           "pitch_mm": 0.25
         },
-        "elapsed_s": 1.9,
-        "vertices": 97990,
-        "triangles": 196060,
+        "elapsed_s": 1.52,
+        "vertices": 83844,
+        "triangles": 167768,
         "is_watertight": true,
         "is_winding_consistent": true,
         "is_volume": true,
         "components": 1,
-        "volume_mm3": 3707.52,
+        "volume_mm3": 3104.53,
         "bbox_mm": [
-          25.13,
-          27.67,
-          30.37
+          23.95,
+          26.38,
+          26.12
         ]
       },
       "verification": {
-        "sweep_min_clearance_mm": 0.392,
-        "sweep_min_sdf_mm": 0.5,
+        "sweep_min_clearance_mm": 0.383,
+        "sweep_min_sdf_mm": 0.499,
         "sweep_penetrations": 0,
-        "datum_land_min_clearance_mm": 0.395,
-        "datum_land_p05_clearance_mm": 0.507,
-        "sensor_zone_min_clearance_mm": 0.918,
-        "sensor_zone_p05_clearance_mm": 1.007,
-        "sensor_zone_median_clearance_mm": 1.132,
+        "datum_land_min_clearance_mm": 0.408,
+        "datum_land_p05_clearance_mm": 0.496,
+        "sensor_zone_min_clearance_mm": 0.917,
+        "sensor_zone_p05_clearance_mm": 1.0,
+        "sensor_zone_median_clearance_mm": 1.126,
         "worst_taxel_standoff": {
           "id": 21,
-          "min_gap_mm": 0.925
+          "min_gap_mm": 0.924
         },
         "pip_clearance": {
           "q=-10deg": {
-            "min_dist_mm": 2.1,
+            "min_dist_mm": 3.13,
             "penetrations": 0
           },
           "q=+0deg": {
-            "min_dist_mm": 2.5,
+            "min_dist_mm": 3.27,
             "penetrations": 0
           },
           "q=+15deg": {
-            "min_dist_mm": 2.57,
+            "min_dist_mm": 3.18,
             "penetrations": 0
           },
           "q=+30deg": {
-            "min_dist_mm": 2.47,
+            "min_dist_mm": 3.17,
             "penetrations": 0
           }
         },
         "probe_1p6mm_blocked_taxels": [],
-        "min_probe_1p6mm_radial_clearance_mm": 0.28,
+        "min_probe_1p6mm_radial_clearance_mm": 0.282,
         "probe_1p8mm_blocked_taxels": [],
-        "min_probe_radial_clearance_mm": 0.28,
-        "min_probe_1p8mm_radial_clearance_mm": 0.18,
-        "max_probe_reach_depth_mm": 9.26,
+        "min_probe_radial_clearance_mm": 0.282,
+        "min_probe_1p8mm_radial_clearance_mm": 0.182,
+        "max_probe_reach_depth_mm": 5.56,
         "open_rim_holes": []
       }
     },

@@ -87,7 +87,7 @@ FOUR_FINGER_JIG_PARAMS = JigDesignParams(
     clearance_mm=0.35,
     sensor_clearance_mm=0.90,
     wall_mm=1.85,
-    z_skirt_mm=3.0,
+    z_skirt_mm=7.2,
     hole_diameter_mm=2.20,
     countersink_mm=0.25,
     slot_width_mm=4.6,
@@ -98,6 +98,22 @@ FOUR_FINGER_JIG_PARAMS = JigDesignParams(
     datum_safe_radius_mm=3.90,
     pitch_mm=0.25,
 )
+
+# Empirically calibrated 4-finger hole Z corrections (mm, upright jig frame) derived from the
+# 2026-12-11 84-taxel real-hardware sweep & bare-FPC teardown photo:
+# - #15/#17 raised +3.0mm out of the aluminum knuckle crevice onto palmar Row 5 (~12.25mm)
+# - #16 lowered -1.7mm away from #12 into Row 5 (~12.01mm), matching the physical 5x3 FPC layout
+# - #4/#6 lowered -0.8mm to eliminate 3/4-finger upward crosstalk into #1/#3
+# - #14/#20 raised +0.6mm to widen flank separation above #18/#21 (3.3mm -> 3.9mm)
+FOUR_FINGER_EMPIRICAL_DZ_MM: dict[int, float] = {
+    4: -0.8,
+    6: -0.8,
+    14: 0.6,
+    15: 3.0,
+    16: -1.7,
+    17: 3.0,
+    20: 0.6,
+}
 
 
 def _load_mesh_mm(path: Path):
@@ -531,11 +547,11 @@ def _compute_local_clearance_field(
         m_collar = np.clip((13.6 - Zf) / 1.4, 0.0, 1.0) * np.clip((4.5 - Xf) / 1.8, 0.0, 1.0)
         m_region = np.maximum(m_dorsal, m_collar)
     else:
-        # 4-Finger universal:
+        # 4-Finger universal (v2: z_skirt=7.2mm seats cleanly at silicone edge; all 21 holes z>=12.0mm):
         # 1) Dorsal fingernail backing rails + dorsal-tip axial stop crown (x <= -4.2 mm, up to z=30.55)
         m_dorsal = np.clip((-4.2 - Xf) / 1.5, 0.0, 1.0)
-        # 2) Proximal ~210-deg rigid hinge C-collar (z <= 9.4 mm, x <= +3.8 mm: dorsal + ±Y cheeks)
-        m_collar = np.clip((9.4 - Zf) / 1.4, 0.0, 1.0) * np.clip((3.8 - Xf) / 1.8, 0.0, 1.0)
+        # 2) Proximal ~210-deg rigid base C-collar (z <= 10.6 mm, x <= +3.8 mm: below lowest hole Z=12.01 mm)
+        m_collar = np.clip((10.6 - Zf) / 1.4, 0.0, 1.0) * np.clip((3.8 - Xf) / 1.8, 0.0, 1.0)
         m_region = np.maximum(m_dorsal, m_collar)
 
     w_raw = (s_safe * m_region).astype(np.float32)
@@ -1211,6 +1227,21 @@ def generate_all_jigs(
     f_ids = [int(s["official_sensor_id"]) for s in f_sensors]
     P_f = (np.array([s["skin_position_dip_m"] for s in f_sensors], dtype=np.float64) * 1000.0) @ R_idx.T
     N_f = np.array([s["normal_dip"] for s in f_sensors], dtype=np.float64) @ R_idx.T
+    for k, sid in enumerate(f_ids):
+        dz = FOUR_FINGER_EMPIRICAL_DZ_MM.get(sid)
+        if dz:
+            q = P_f[k].copy()
+            q[2] += dz
+            pts_c, _, tri_idx = trimesh.proximity.closest_point(m_idx, [q])
+            P_f[k] = pts_c[0]
+            near = np.linalg.norm(m_idx.triangles_center - pts_c[0], axis=1) < 1.5
+            if np.any(near):
+                n_avg = m_idx.face_normals[near].mean(axis=0)
+                n_norm = float(np.linalg.norm(n_avg))
+                if n_norm > 1e-9:
+                    N_f[k] = n_avg / n_norm
+            else:
+                N_f[k] = m_idx.face_normals[tri_idx[0]]
 
     jig_f, meta_f, phi_f, bmin_f = build_jig_mesh(m_idx, P_f, N_f, four_params)
     pip_f = _load_pip_by_q("index", T_idx)

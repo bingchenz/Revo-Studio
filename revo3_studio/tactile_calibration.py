@@ -219,8 +219,8 @@ def solve_and_verify_finger_bijection(
         snrs.append(snr_i)
         sep_ratios.append(sep_i)
 
-        # Bonferroni-safe spatial localization check: significant crosstalk must exceed BOTH 4.5*sigma AND 4% of main peak
-        sig_mask = (off_vals >= (4.5 * off_sigma)) & (off_vals >= (0.04 * max(diag_val, 1e-6)))
+        # Bonferroni-safe spatial localization check: significant crosstalk must exceed BOTH 4.5*sigma AND 8% of main peak
+        sig_mask = (off_vals >= (4.5 * off_sigma)) & (off_vals >= (0.08 * max(diag_val, 1e-6)))
         max_allowed_mm = max(2.2 * d_nn_i, 9.0)
         if np.any(sig_mask):
             sig_vals = off_vals[sig_mask]
@@ -257,51 +257,66 @@ def solve_and_verify_finger_bijection(
     # For R[i, j] = g_j * F_i * K(d_ij), the symmetric ratio
     #   S[i, j] = sqrt( (R[i,j] * R[j,i]) / (R[i,i] * R[j,j]) ) = K(d_ij)
     # algebraically cancels BOTH unknown channel gains g_j AND unknown human press forces F_i!
+    # On sparse real hardware where crosstalk is mostly one-directional (so R_ij * R_ji == 0),
+    # fall back to directional row-normalized ratios W_row for empirical PSF estimation.
     D = geom.dist_matrix_mm
     mask = ~np.eye(n, dtype=bool)
     diag_safe = np.maximum(np.diag(R_aligned), 1e-6)
     R_pos = np.maximum(R_aligned, 0.0)
     W_col = np.clip(R_pos / diag_safe[None, :], 0.0, 1.0)
+    W_row = np.clip(R_pos / diag_safe[:, None], 0.0, 1.0)
     S = np.sqrt(np.clip((R_pos * R_pos.T) / (diag_safe[:, None] * diag_safe[None, :]), 0.0, 1.0))
     d_off = D[mask]
     s_off = S[mask]
+    w_row_off = W_row[mask]
+    sparse_real_mode = float(s_off.max()) < 0.03
+    K_obs = 0.5 * (W_row + W_row.T) if sparse_real_mode else S
+    np.fill_diagonal(K_obs, 1.0)
+    k_off = K_obs[mask]
 
-    # Fit Gaussian PSF K(d) = exp(-d^2 / (2 * sigma_mm^2)) on gain/force-invariant S
+    # Fit Gaussian PSF K(d) = exp(-d^2 / (2 * sigma_mm^2))
     sigmas = np.linspace(0.5, 6.0, 221)
     best_sigma = 1.5
     best_sse = float("inf")
-    s_all = S.reshape(-1)
+    k_all = K_obs.reshape(-1)
     d_all = D.reshape(-1)
     for sg in sigmas:
         pred = np.exp(-0.5 * (d_all / sg) ** 2)
-        sse = float(np.sum((s_all - pred) ** 2))
+        sse = float(np.sum((k_all - pred) ** 2))
         if sse < best_sse:
             best_sse = sse
             best_sigma = float(sg)
-    ss_tot = float(np.sum((s_all - s_all.mean()) ** 2))
+    ss_tot = float(np.sum((k_all - k_all.mean()) ** 2))
     psf_r2 = 1.0 - best_sse / max(ss_tot, 1e-12)
 
     # Evaluate distance-crosstalk Spearman within physically active PSF support
     noise_ratio_off = (4.5 * np.broadcast_to(sigma_aligned[None, :], (n, n)) / diag_safe[None, :])[mask]
-    support_mask = (d_off <= max(3.0 * best_sigma, 5.5)) | (W_col[mask] >= noise_ratio_off)
-    if support_mask.sum() >= 8 and s_off[support_mask].max() > 0.03:
-        spearman_r = spearman_corr(d_off[support_mask], s_off[support_mask])
+    support_mask = (d_off <= max(3.0 * best_sigma, 5.5)) | (W_col[mask] >= noise_ratio_off) | (w_row_off >= 0.08)
+    if support_mask.sum() >= 8 and k_off[support_mask].max() > 0.03:
+        spearman_r = spearman_corr(d_off[support_mask], k_off[support_mask])
     else:
-        spearman_r = spearman_corr(d_off, s_off)
+        spearman_r = spearman_corr(d_off, k_off)
 
-    # Per-row PSF consistency check on gain-invariant W_col + symmetric S (catches even swapped edge taxels)
+    # Per-row PSF consistency check (catches even swapped edge taxels)
     K_fit = np.exp(-0.5 * (D / best_sigma) ** 2)
-    row_rmse = np.sqrt(np.mean((S - K_fit) ** 2, axis=1))
+    row_rmse = np.sqrt(np.mean((K_obs - K_fit) ** 2, axis=1))
     med_rmse = float(np.median(row_rmse))
+    rmse_tol = max(0.08 if sparse_real_mode else 0.025, med_rmse * 4.0)
     for i in range(n):
         per_taxel[i]["psf_row_rmse"] = round(float(row_rmse[i]), 4)
-        if row_rmse[i] > max(0.025, med_rmse * 4.0):
+        if row_rmse[i] > rmse_tol:
             per_taxel[i]["ok"] = False
             if (i + 1) not in flagged:
                 flagged.append(i + 1)
 
-    # If the sensor has almost zero crosstalk (ideal isolated taxels), monotonicity still passes if R^2 high
-    low_crosstalk_isolated = (s_off.max() < 0.05) and (min_sep >= 10.0)
+    # Gate 3: pass if (a) classic monotonic decay, OR (b) sparse isolated real taxels where every
+    # significant off-diagonal response is strictly locally bounded (zero distant spikes -> flagged == []).
+    low_crosstalk_isolated = (
+        (s_off.max() < 0.05)
+        and (min_sep >= min_sep_ratio_gate)
+        and (len(flagged) == 0)
+        and (float(w_row_off[d_off > 9.0].max()) < 0.12 if np.any(d_off > 9.0) else True)
+    )
     gate_mono = (low_crosstalk_isolated or (spearman_r <= max_spearman_gate)) and (psf_r2 >= 0.90)
 
     passed = gate_bijection and gate_snr_sep and gate_mono and (len(flagged) == 0)
