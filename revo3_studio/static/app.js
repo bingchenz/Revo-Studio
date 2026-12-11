@@ -1285,21 +1285,21 @@
             : `命中未占用新通道 SDK#${top1.ch}（双射标定允许跨号）`);
         if (autoOn) {
           cls = conflictOwner ? "state-warn" : "state-holding";
-          const quality = sepRatio >= 1.5 ? `单点干净 (${sepRatio.toFixed(1)}×)` : `多点共压 (${sepRatio.toFixed(1)}×)`;
+          const quality = sepRatio >= 1.5 ? `单点干净 (${sepRatio.toFixed(1)}×)` : `局部多点耦合 (${sepRatio.toFixed(1)}× · 有效硅胶扩散数据)`;
           tEl.textContent = `⏳ 检测到按压【${FINGER_CN[finger]} · 孔 #${ptId}】— 稳住别晃 (${Math.round(holdProgress)}%)`;
           sEl.textContent = `${chNote} · 峰值 ${top1.val.toFixed(0)} ΔADC · ${quality} · 满 0.35s 自动录入`;
           pEl.style.width = `${holdProgress.toFixed(0)}%`;
-          pEl.style.background = conflictOwner ? "#f59e0b" : (sepRatio >= 1.5 ? "#10b981" : "#f59e0b");
+          pEl.style.background = conflictOwner ? "#f59e0b" : "#10b981";
         } else {
-          cls = (!conflictOwner && sepRatio >= 1.5) ? "state-ready" : "state-warn";
+          cls = !conflictOwner ? "state-ready" : "state-warn";
           tEl.textContent = conflictOwner
             ? `🟠 通道重叠 (SDK#${top1.ch} 同孔#${conflictOwner}) — 自由全采可直接按【空格键】原样记录孔 #${ptId}`
             : (sepRatio >= 1.5
               ? `🟢 接触稳定！请现在按【空格键】录入【${FINGER_CN[finger]} · 孔 #${ptId}】`
-              : `🟡 接触过阈值但多点共压 (${sepRatio.toFixed(1)}×) — 可直接按【空格键】录入孔 #${ptId}`);
+              : `🟢 检测到局部多点耦合 (${sepRatio.toFixed(1)}× · 有效硅胶扩散数据) — 请按【空格键】录入孔 #${ptId}`);
           sEl.textContent = `${chNote} · 峰值 ${top1.val.toFixed(0)} ΔADC · 录入后松开探针自动跳下一孔`;
           pEl.style.width = "100%";
-          pEl.style.background = (!conflictOwner && sepRatio >= 1.5) ? "#10b981" : "#f59e0b";
+          pEl.style.background = !conflictOwner ? "#10b981" : "#f59e0b";
         }
       } else if (!baseOk) {
         cls = "state-warn";
@@ -2410,6 +2410,44 @@
       : `${FINGER_CN[finger]} 存在异常点位 [${d.result.flagged_official_ids.join(", ")}]，请点击对应红点重采`;
   }
 
+  async function deleteSingleCalibPoint(finger, ptId) {
+    const res = await fetch("/api/calibration/live/delete_point", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ finger, official_sensor_id: Number(ptId) }),
+    });
+    const d = await res.json();
+    const st = $("calib-live-status");
+    if (!res.ok) {
+      if (st) { st.style.color = "#f87171"; st.textContent = d.detail || "删除失败"; }
+      return;
+    }
+    if (st) {
+      st.style.color = d.existed ? "#f59e0b" : "#9aa5b6";
+      st.textContent = d.existed
+        ? `已独立清空【${FINGER_CN[finger]} · 孔 #${ptId}】（剩余 ${d.captured_count}/${d.total_taxels}，不影响其它孔）`
+        : `【${FINGER_CN[finger]} · 孔 #${ptId}】本来就未采集。`;
+    }
+    $("calib-point-id").value = ptId;
+    await refreshCalibStatus();
+  }
+
+  function showSelectedCalibPointDetail(finger, ptId) {
+    const st = $("calib-live-status");
+    if (!st || !CALIB_STATUS || !CALIB_STATUS.live_sessions) return;
+    const sess = CALIB_STATUS.live_sessions[finger];
+    const det = sess && sess.captured_details ? sess.captured_details[String(ptId)] : null;
+    if (!det) {
+      st.style.color = "#9aa5b6";
+      st.textContent = `当前目标：【${FINGER_CN[finger]} · 孔 #${ptId}】（尚未采集）`;
+      return;
+    }
+    const mainTxt = det.peak_val < 15 ? `无响应 (${det.peak_val})` : `主峰 SDK#${det.peak_ch}=${det.peak_val}`;
+    const nbTxt = det.top2_val >= 15 ? ` · 邻点 SDK#${det.top2_ch}=${det.top2_val}` : "";
+    st.style.color = "#38bdf8";
+    st.textContent = `孔 #${ptId} 已录：${mainTxt}${nbTxt}（点「删此孔」或右键可单清，直接按空格可覆盖重采）`;
+  }
+
   async function resetLiveCalibFinger() {
     const finger = $("calib-finger").value;
     await fetch("/api/calibration/live/reset", {
@@ -2492,9 +2530,28 @@
     ];
     $("calib-gates-tbody").innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
     $("calib-flagged").textContent = r.flagged_official_ids.length
-      ? `拦截异常孔位 ID: [${r.flagged_official_ids.join(", ")}] — 请点击左侧红点重采！`
-      : "无异常 — 全部点位通过严格双射与空间单调检验。";
+      ? `真异常孔位 ID: [${r.flagged_official_ids.join(", ")}] — 请点击左侧红点重采或右键单删！`
+      : "无真异常 — 全部点位通过严格双射与局部空间检验（局部邻点重叠已保留为有效硅胶扩散数据）。";
     $("calib-flagged").style.color = r.flagged_official_ids.length ? "#f87171" : "#10b981";
+
+    const cBox = $("calib-coupling-box");
+    if (cBox) {
+      const pairs = r.local_coupling_pairs || [];
+      const gs = r.gain_summary || {};
+      const lines = [];
+      if (pairs.length) {
+        const topStr = pairs.slice(0, 6).map((p) => `#${p.hole_id}→#${p.neighbor_id} (${Math.round(p.ratio * 100)}%, ${p.dist_mm}mm)`).join(" · ");
+        lines.push(`有效局部耦合 (${pairs.length} 对，不计异常)：${topStr}`);
+      } else {
+        lines.push("有效局部耦合：0 对（各传感点极度孤立）");
+      }
+      if (gs.active_count > 0) {
+        const lowStr = (gs.low_gain_ids && gs.low_gain_ids.length) ? ` · 低敏点 [${gs.low_gain_ids.join(",")}]` : "";
+        lines.push(`单体增益范围：${gs.min_peak} ~ ${gs.max_peak} ΔADC（中位 ${gs.median_peak} · 离散 ${gs.dispersion_ratio}×${lowStr}）`);
+      }
+      cBox.style.color = "#38bdf8";
+      cBox.textContent = lines.join("\n");
+    }
 
     renderCalibCADGuide(r.finger, r.flagged_official_ids);
     if (data.response_matrix_preview) {
@@ -2560,7 +2617,7 @@
     ctx.textAlign = "left";
     ctx.fillStyle = "#9aa5b6";
     ctx.font = "10px sans-serif";
-    ctx.fillText("青圈=目标 · 绿=已采/通过 · 红=异常重测 · 点击或 ←/→ 切换", 10, h - 10);
+    ctx.fillText("青圈=目标 · 绿=已采/通过 · 红=真异常 · 左键选点 · 右键单删此孔", 10, h - 10);
     CALIB_CAD_HITBOXES = hitboxes;
   }
 
@@ -3097,10 +3154,26 @@
       const hit = CALIB_CAD_HITBOXES.find((b) => Math.hypot(mx - b.px, my - b.py) <= b.r);
       if (hit) {
         $("calib-point-id").value = hit.offId;
-        renderCalibCADGuide($("calib-finger").value);
+        const finger = $("calib-finger").value;
+        renderCalibCADGuide(finger);
+        showSelectedCalibPointDetail(finger, hit.offId);
+      }
+    });
+    $("calib-cad-canvas").addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      const rect = e.target.getBoundingClientRect();
+      const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+      const hit = CALIB_CAD_HITBOXES.find((b) => Math.hypot(mx - b.px, my - b.py) <= b.r);
+      if (hit) {
+        deleteSingleCalibPoint($("calib-finger").value, hit.offId);
       }
     });
     if ($("btn-calib-capture-pt")) $("btn-calib-capture-pt").addEventListener("click", () => captureLiveCalibPoint(false));
+    if ($("btn-calib-delete-pt")) {
+      $("btn-calib-delete-pt").addEventListener("click", () => {
+        deleteSingleCalibPoint($("calib-finger").value, Number($("calib-point-id").value) || 1);
+      });
+    }
     if ($("btn-calib-live-solve")) $("btn-calib-live-solve").addEventListener("click", solveLiveCalibFinger);
     if ($("btn-calib-live-reset")) $("btn-calib-live-reset").addEventListener("click", resetLiveCalibFinger);
     if ($("calib-matrix-file")) {

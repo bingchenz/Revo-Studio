@@ -106,6 +106,11 @@ class LiveCalibFingerRequest(BaseModel):
     finger: str
 
 
+class LiveDeletePointRequest(BaseModel):
+    finger: str
+    official_sensor_id: int
+
+
 class CalibrationPoseRequest(BaseModel):
     pose: str
     duration_s: float = 1.0
@@ -961,6 +966,18 @@ def create_app(
                         for k, v in s["rows"].items()
                         if len(v) > 0 and float(np.max(v)) > 0.0
                     },
+                    "captured_details": {
+                        str(k): (
+                            lambda arr: {
+                                "peak_ch": int(np.argmax(arr)) + 1 if float(arr.max()) > 0 else 0,
+                                "peak_val": round(float(arr.max()), 1),
+                                "top2_ch": int(np.argsort(-arr)[1]) + 1 if len(arr) > 1 and float(arr[np.argsort(-arr)[1]]) > 10 else 0,
+                                "top2_val": round(float(arr[np.argsort(-arr)[1]]), 1) if len(arr) > 1 else 0.0,
+                            }
+                        )(np.asarray(v, dtype=np.float64))
+                        for k, v in s["rows"].items()
+                        if len(v) > 0
+                    },
                 }
                 for f, s in live_calib_sessions.items()
             },
@@ -1021,6 +1038,33 @@ def create_app(
             "total_taxels": n_taxels,
             "captured_ids": sorted(sess["rows"].keys()),
             "baseline_active": snap["baseline_active"],
+        }
+
+    @app.post("/api/calibration/live/delete_point")
+    def api_calib_live_delete_point(req: LiveDeletePointRequest):
+        if req.finger not in FINGERS:
+            raise HTTPException(status_code=400, detail=f"Invalid finger: {req.finger}")
+        n_taxels = FINGER_TIP_COUNTS[req.finger]
+        pt_id = int(req.official_sensor_id)
+        if not 1 <= pt_id <= n_taxels:
+            raise HTTPException(status_code=400, detail=f"official_sensor_id must be in 1..{n_taxels}")
+        sess = live_calib_sessions.get(req.finger)
+        existed = False
+        if sess and pt_id in sess["rows"]:
+            sess["rows"].pop(pt_id, None)
+            existed = True
+            calib_results.pop(req.finger, None)
+            if not sess["rows"]:
+                live_calib_sessions.pop(req.finger, None)
+            _save_calib_state()
+        cur_rows = live_calib_sessions.get(req.finger, {}).get("rows", {})
+        return {
+            "finger": req.finger,
+            "deleted_id": pt_id,
+            "existed": existed,
+            "captured_count": len(cur_rows),
+            "total_taxels": n_taxels,
+            "captured_ids": sorted(cur_rows.keys()),
         }
 
     @app.post("/api/calibration/live/reset")

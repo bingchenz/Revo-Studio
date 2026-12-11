@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Revo3 Studio — U21T 仿真对齐与采数工作台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=037" />
+  <link rel="stylesheet" href="/static/styles.css?v=038" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark">R3</span>
       <span class="brand-title">Revo3 Studio</span>
-      <span class="brand-sub mono">v0.3.7 · U21T 21DoF · 115触觉</span>
+      <span class="brand-sub mono">v0.3.8 · U21T 21DoF · 115触觉</span>
     </div>
     <nav class="workspace-tabs" role="tablist">
       <button class="tab-btn active" data-tab="replay" role="tab">仿真对齐回放</button>
@@ -537,6 +537,7 @@
             <div class="inline-pair">
               <input id="calib-point-id" type="number" value="1" min="1" max="31" class="w-56" title="当前按压的官方 CAD 孔位 ID（可用 ←/→ 切换，空格捕获）" />
               <button id="btn-calib-capture-pt" class="btn secondary" style="flex:1;" title="快捷键：空格">捕获 (空格)</button>
+              <button id="btn-calib-delete-pt" class="btn ghost bordered-btn compact-btn" title="仅清空当前孔 ID 的记录，不影响其它孔（也可右键点击 CAD 点阵单删）">删此孔</button>
             </div>
           </div>
           <div class="btn-row" style="margin-bottom:8px;">
@@ -655,8 +656,12 @@
           </table>
         </div>
         <div class="section">
-          <div class="section-title">异常点位拦截定位</div>
+          <div class="section-title">真异常点位拦截（仅漏采/错位/远端串扰）</div>
           <div id="calib-flagged" class="mono muted">尚未执行双射检验</div>
+        </div>
+        <div class="section">
+          <div class="section-title">硅胶局部扩散 &amp; 单体增益（有效物理数据）</div>
+          <div id="calib-coupling-box" class="hint-line mono" style="margin-top:0;white-space:pre-line;">求解后展示有效邻点耦合对（不计为异常）及单体灵敏度离散度</div>
         </div>
         <div class="section">
           <div class="section-title">Step 4 · 导出无损真机映射配置</div>
@@ -678,6 +683,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=037"></script>
+  <script src="/static/app.js?v=038"></script>
 </body>
 </html>

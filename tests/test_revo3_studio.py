@@ -596,3 +596,34 @@ def test_calibration_isolation_poses_limits_and_endpoint(tmp_path: Path):
     assert r_relax.status_code == 200 and r_relax.json()["pose"] == "relax"
     r_bad = client.post("/api/calibration/hand_pose", json={"pose": "invalid_pose"})
     assert r_bad.status_code == 400
+
+
+def test_single_point_delete_and_valuable_local_coupling(tmp_path: Path):
+    hm = Revo3HandModel()
+    # Sparse real-hardware-like matrix with strong local neighbor silicone coupling (must PASS, not flag!)
+    mat = np.diag([1600, 960, 520, 1400, 1800, 820, 620, 2100, 580, 850, 1100, 1300, 1250, 550, 1750, 600, 1500, 1100, 1200, 520, 1050]).astype(float)
+    mat[3, 0] = 560.0   # #4 -> #1 (40%, local 5.3mm)
+    mat[5, 2] = 240.0   # #6 -> #3 (29%, local 5.4mm)
+    mat[13, 17] = 250.0 # #14 -> #18 (45%, local 3.3mm)
+    mat[15, 11] = 210.0 # #16 -> #12 (35%, local 3.6mm)
+    mat[19, 20] = 180.0 # #20 -> #21 (35%, local 3.3mm)
+    bstd = np.ones(21, dtype=float)
+    res = solve_and_verify_finger_bijection("index", mat, bstd, hm)
+    assert res.passed is True
+    assert res.flagged_official_ids == []
+    assert len(res.local_coupling_pairs) >= 5
+    assert res.gain_summary["dispersion_ratio"] > 3.5
+
+    # Single-ID delete endpoint preserves all other captured holes
+    app = create_app(data_dirs=[], recordings_dir=tmp_path / "recs", slices_dir=tmp_path / "slices")
+    client = TestClient(app)
+    for pt in (1, 2, 3):
+        r = client.post("/api/calibration/live/capture_point", json={"finger": "index", "official_sensor_id": pt, "window_frames": 5})
+        assert r.status_code == 200
+    r_del = client.post("/api/calibration/live/delete_point", json={"finger": "index", "official_sensor_id": 2})
+    assert r_del.status_code == 200
+    assert r_del.json()["existed"] is True
+    assert r_del.json()["captured_ids"] == [1, 3]
+    st = client.get("/api/calibration/status").json()
+    assert st["live_sessions"]["index"]["captured_ids"] == [1, 3]
+    assert "1" in st["live_sessions"]["index"]["captured_details"] and "2" not in st["live_sessions"]["index"]["captured_details"]
