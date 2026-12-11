@@ -5,6 +5,7 @@ Standalone, zero-build, project-agnostic monitoring and diagnostic platform for 
 Zero dependency on Isaac Lab, PyTorch, ROS, or Node.js — clone this repository on any Linux workstation or robot host and launch in one command (optional GPU PhysX / Isaac Sim replay is enabled automatically when `RevoLab` is present at `~/RevoLab` or `REVOLAB_ROOT`).
 
 - **中文使用与触觉标定实战指南**：[`docs/USER_GUIDE_ZH.md`](docs/USER_GUIDE_ZH.md)
+- **2026-12-11 真机触觉标定报告与硬件结论**：[`docs/CALIBRATION_REPORT_20261211.md`](docs/CALIBRATION_REPORT_20261211.md)
 
 ## 1. Quick Start (1-Minute Deployment)
 
@@ -33,17 +34,19 @@ Add any external project's log directory with `--data-dir /path/to/logs` (repeat
    - Auto-loads RevoLab policy logs, 100 Hz SysID logs, `revo3_studio_v1` recordings, and drag-and-drop `.jsonl` files.
    - Parses MIT `kp/kd`, hardware profile, palm & 5-pad activation, motor error codes, `anti_windup_clamped_joints`, and `events` timeline markers; displays 4-track synchronized scopes (selectable 21-DoF joint, independent current, tactile, speed/lag) and grouped expandable anomalies.
    - **Export AI Fault Slice**: exports a compact `< 2 MB` bundle (`slice_manifest.json`, `slice_summary.md`, `slice_data.npz`, `anomaly_report.json`, `keyframes_mosaic.png`) including paired PhysX simulation arrays and window-local CoP tactile parity for direct human-to-Agent root-cause analysis.
-3. **Tactile Calibration Lab (4-Step Wizard + Offline Joint Audit)**:
-   - Persistent 5-finger calibration progress (`recordings/calibration_state.json`), single-operator **Spacebar + Auto-Latch** capture with beep & auto-advance, unpermuted raw SDK baseline isolation, and `<5`-finger export guard.
-   - Hungarian Linear Sum Assignment bijection solver with 3 mathematical verification gates (`Bijection`, `SNR & Separation`, `Spatial Distance-Crosstalk Spearman Monotonicity`) and empirical silicone PSF $\sigma$ fitting.
+3. **Tactile Calibration Lab (`v0.3.8` — 4-Step Wizard + Offline Joint Audit)**:
+   - Persistent 5-finger calibration progress (`recordings/calibration_state.json`), Traffic-Light action HUD with 1-click hardware connect/baseline, real-time 21/31-ch bar strip, single-operator **Spacebar + Auto-Latch** capture (hardware-only guard), **Free Diagnostic Full-Sweep Mode**, and **single-ID delete/re-capture** (`POST /api/calibration/live/delete_point` + right-click CAD canvas).
+   - Safe **Soft-MIT Finger Isolation Poses** (`POST /api/calibration/hand_pose`: `curl_adjacent` / `open` / `relax`, 1.0 s cosine interpolation, thumb unactuated during 4-finger calibration, thermal interlock at `75°C / 78°C`).
+   - Hungarian Linear Sum Assignment bijection solver with 3 verification gates (`Bijection`, `SNR & Separation`, `Spatial Monotonicity / Distant-Only Anomaly Guard`): preserves local silicone overlap (`d <= 9.5 mm`) as structured `local_coupling_pairs` & `gain_summary` PSF evidence while strictly rejecting dead channels, channel swaps, and distant (`d > 9.5 mm`) bleed.
    - Per-finger current-referenced hysteresis threshold calibration anchored to `initialization.touch_baseline` unloaded frames with `tactile_thresholds.yaml` export and 1-click Live Monitor apply.
    - Real paired 4-metric binary tactile parity audit (Taxel IoU/F1, Area Ratio, Active Frame Rate Gap, CoP Error in mm) + offline SysID joint zero-offset & velocity-source RMSE audit.
-   - Ready-to-slice watertight STL downloads for the Ø1.8 mm point-mapping probe and Ø6.0 mm PSF spread probe (`probes/`).
+   - Zero-preload slip-on 3D-printable calibration drill-jigs (`revo3_jig_thumb_31pt.stl`, empirically corrected v2 `revo3_jig_four_finger_21pt.stl`), slim Ø1.6 mm / standard Ø1.8 mm point probes, and Ø6.0 mm spread probe (`probes/`).
 
-## 3. 3D-Printable Tactile Calibration Probes
+## 3. 3D-Printable Tactile Calibration Jigs & Probes
 
-Generated directly in `probes/` from the registered Revo3 U21T CAD taxel pitch (thumb minimum pitch = `2.57 mm`, four-finger minimum pitch = `3.30 mm`):
+Generated directly in `probes/` from the registered Revo3 U21T CAD meshes and empirically validated on real hardware (`2026-12-11`, thumb min pitch = `2.57 mm`, four-finger min pitch = `3.30 mm`):
 
-- `probes/revo3_probe_point_1p8mm.stl` — Ø1.8 mm hemispherical tip (`0.70 × 2.57 mm`), prevents bridging two adjacent thumb taxels while protecting silicone.
-- `probes/revo3_probe_spread_6p0mm.stl` — Ø6.0 mm hemispherical tip for empirical silicone PSF spread verification.
-- Print settings: insulating **PLA or PETG** (never carbon-fiber/conductive), vertical tip-up, `0.12 mm` layer height, 3 walls, 100% infill in top 25 mm tip, no supports needed; lightly smooth tip dome with 800–1000 grit sandpaper before use.
+- `probes/revo3_jig_four_finger_21pt.stl` — Universal 21-hole zero-preload drill-jig v2 for index/middle/ring/little (empirically corrected `z_skirt = 7.2 mm`, `#15/#17 +3.0 mm`, `#16 -1.7 mm`, `#4/#6 -0.8 mm`, `#14/#20 +0.6 mm`; `0.35 mm` datum lands + `0.90 mm` floating sensor vault).
+- `probes/revo3_jig_thumb_31pt.stl` — Dedicated 31-hole zero-preload thumb drill-jig (upstream `Ry(-90°)` CAD alignment fixed).
+- `probes/revo3_probe_point_1p6mm.stl` — Recommended Ø1.6 mm slim hemispherical tip (`+0.50/+0.60 mm` clearance in un-oversized bores, zero reaming after FDM print); `revo3_probe_point_1p8mm.stl` and `revo3_probe_spread_6p0mm.stl` also included.
+- Print settings: insulating **PLA or PETG** (never carbon-fiber/conductive), `0.12 mm` layer height, `3–4` walls, **`Arachne`** wall generator; jigs mouth-down (`Z=0`), probes vertical tip-up (100% infill in top 25 mm tip); lightly smooth tip dome with 800–1000 grit sandpaper before use.
