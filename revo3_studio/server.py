@@ -951,6 +951,11 @@ def create_app(
                     "captured_ids": sorted(s["rows"].keys()),
                     "captured_count": len(s["rows"]),
                     "total_taxels": FINGER_TIP_COUNTS[f],
+                    "captured_peaks": {
+                        str(k): int(np.argmax(v)) + 1
+                        for k, v in s["rows"].items()
+                        if len(v) > 0 and float(np.max(v)) > 0.0
+                    },
                 }
                 for f, s in live_calib_sessions.items()
             },

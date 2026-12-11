@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Revo3 Studio — U21T 仿真对齐与采数工作台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=034" />
+  <link rel="stylesheet" href="/static/styles.css?v=035" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark">R3</span>
       <span class="brand-title">Revo3 Studio</span>
-      <span class="brand-sub mono">v0.3.4 · U21T 21DoF · 115触觉</span>
+      <span class="brand-sub mono">v0.3.5 · U21T 21DoF · 115触觉</span>
     </div>
     <nav class="workspace-tabs" role="tablist">
       <button class="tab-btn active" data-tab="replay" role="tab">仿真对齐回放</button>
@@ -596,6 +596,7 @@
           <button id="btn-calib-quick-hw" class="btn primary compact-btn" style="display:none;" title="直接连接 /dev/ttyUSB0（5Mbps, slave=127）并切到真机模式">一键连真机 (/dev/ttyUSB0)</button>
           <button id="btn-calib-quick-base" class="btn secondary compact-btn" style="display:none;" title="悬空五指扣零基线（20帧）">一键采空载基线</button>
           <button id="btn-calib-hud-capture" class="btn secondary compact-btn" style="display:none;" title="也可直接按空格键录入当前孔">录入当前孔 (空格)</button>
+          <button id="btn-calib-hud-skip" class="btn secondary compact-btn" style="display:none;" title="跳过当前孔，先测下一孔（无响应孔可留到最后排查）">跳过此孔 →</button>
         </div>
       </div>
       <div class="pane-head">
@@ -620,7 +621,7 @@
       </div>
       <div id="calib-bars-panel" class="calib-bars-panel">
         <div class="subbar">
-          <span id="calib-bars-title" class="section-title">当前手指全通道实时 ΔADC（绿=主通道达标 · 橙=串扰偏高 · 虚线=触发/松手阈值）</span>
+          <span id="calib-bars-title" class="section-title">当前手指全通道实时 ΔADC（绿=新通道达标 · 红=已被其它孔占领冲突 · 橙=串扰偏高 · ✓=已占领通道）</span>
           <span id="calib-bars-meta" class="mono muted">—</span>
         </div>
         <canvas id="calib-live-bars-canvas"></canvas>
@@ -664,6 +665,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=034"></script>
+  <script src="/static/app.js?v=035"></script>
 </body>
 </html>

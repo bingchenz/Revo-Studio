@@ -1033,7 +1033,23 @@
     }).join("");
   }
 
-  function renderCalibLiveBars(finger, vals, th, top1, sepRatio) {
+  function getClaimedSdkMap(finger, excludePtId) {
+    const claimed = {};
+    const sess = CALIB_STATUS && CALIB_STATUS.live_sessions ? CALIB_STATUS.live_sessions[finger] : null;
+    const peaks = sess && sess.captured_peaks ? sess.captured_peaks : null;
+    if (peaks) {
+      for (const [offStr, sdkCh] of Object.entries(peaks)) {
+        const offId = Number(offStr);
+        const ch = Number(sdkCh);
+        if (offId && ch && offId !== excludePtId) {
+          claimed[ch] = offId;
+        }
+      }
+    }
+    return claimed;
+  }
+
+  function renderCalibLiveBars(finger, vals, th, top1, sepRatio, ptId, claimedBy) {
     const canvas = $("calib-live-bars-canvas");
     if (!canvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -1049,7 +1065,7 @@
 
     const n = vals.length;
     if (!n) return;
-    const padL = 34, padR = 10, padT = 14, padB = 18;
+    const padL = 34, padR = 10, padT = 16, padB = 20;
     const pw = Math.max(40, w - padL - padR);
     const ph = Math.max(24, h - padT - padB);
     const yMax = Math.max(th * 2.5, top1.val * 1.15, 300);
@@ -1075,31 +1091,54 @@
     const step = pw / n;
     const bw = Math.max(4, step * 0.68);
     for (let i = 0; i < n; i++) {
+      const ch = i + 1;
       const v = Math.max(0, Number(vals[i]) || 0);
       const bh = Math.min(ph, (v / yMax) * ph);
       const x = padL + i * step + (step - bw) * 0.5;
       const y = padT + ph - bh;
-      const isTop = (i + 1) === top1.ch;
+      const isTop = ch === top1.ch;
+      const owner = claimedBy ? claimedBy[ch] : null;
       let fill = "#334155";
-      if (v >= th) fill = (isTop && sepRatio >= 1.5) ? "#10b981" : "#f59e0b";
-      else if (v >= th * 0.45) fill = "#38bdf8";
-      else if (v >= 10) fill = "#475569";
+      if (v >= th) {
+        if (owner) fill = "#ef4444";
+        else fill = (isTop && sepRatio >= 1.5) ? "#10b981" : "#f59e0b";
+      } else if (v >= th * 0.45) {
+        fill = owner ? "#f87171" : "#38bdf8";
+      } else if (v >= 10) {
+        fill = "#475569";
+      }
 
       ctx.fillStyle = fill;
       ctx.fillRect(x, y, bw, Math.max(1, bh));
-      if (v >= 20) {
-        ctx.fillStyle = isTop ? "#f8fafc" : "#cbd5e1";
+      if (v >= 15) {
+        ctx.fillStyle = (owner && v >= th) ? "#fecaca" : (isTop ? "#f8fafc" : "#cbd5e1");
         ctx.font = "9.5px monospace";
         ctx.textAlign = "center";
         ctx.fillText(String(Math.round(v)), x + bw * 0.5, Math.max(10, y - 3));
+      } else if (owner) {
+        ctx.fillStyle = "rgba(16, 185, 129, 0.72)";
+        ctx.font = "9px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText("✓", x + bw * 0.5, padT + ph - 4);
       }
-      ctx.fillStyle = isTop && v >= 20 ? "#fde047" : "#94a3b8";
-      ctx.font = "9.5px monospace";
+
+      // Highlight matching channel index on X-axis for quick visual reference
+      if (ch === ptId) {
+        ctx.strokeStyle = "#fde047";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x, h - 2);
+        ctx.lineTo(x + bw, h - 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = (owner && v >= th) ? "#fca5a5" : (ch === ptId ? "#fde047" : (isTop && v >= 20 ? "#f8fafc" : "#94a3b8"));
+      ctx.font = ch === ptId ? "bold 10px monospace" : "9.5px monospace";
       ctx.textAlign = "center";
-      ctx.fillText(String(i + 1), x + bw * 0.5, h - 5);
+      ctx.fillText(String(ch), x + bw * 0.5, h - 6);
     }
     if ($("calib-bars-meta")) {
-      $("calib-bars-meta").textContent = `${FINGER_CN[finger]} ${n} 路 SDK 原始 ΔADC · 峰值 ${top1.val.toFixed(0)} @SDK#${top1.ch}`;
+      const ownTxt = (claimedBy && claimedBy[top1.ch] && top1.val >= 20) ? ` [已被孔#${claimedBy[top1.ch]}占领]` : "";
+      $("calib-bars-meta").textContent = `${FINGER_CN[finger]} ${n} 路 SDK 原始 ΔADC · 峰值 ${top1.val.toFixed(0)} @SDK#${top1.ch}${ownTxt}`;
     }
   }
 
@@ -1114,10 +1153,13 @@
 
     const slice = [];
     const ranked = [];
+    let minVal = 0, minCh = 1;
     for (let i = s0; i < s1; i++) {
       const v = Number(vec[i]) || 0;
+      const ch = i - s0 + 1;
       slice.push(v);
-      ranked.push({ ch: i - s0 + 1, val: v });
+      ranked.push({ ch, val: v });
+      if (v < minVal) { minVal = v; minCh = ch; }
     }
     ranked.sort((a, b) => b.val - a.val);
     const top1 = ranked[0] || { ch: 1, val: 0 };
@@ -1132,16 +1174,21 @@
     const ptId = Number($("calib-point-id") ? $("calib-point-id").value : 1) || 1;
     const autoOn = Boolean($("chk-auto-latch") && $("chk-auto-latch").checked);
     const holdMs = 350;
+    const claimedBy = getClaimedSdkMap(finger, ptId);
+    const conflictOwner = (top1.val >= th && claimedBy[top1.ch]) ? claimedBy[top1.ch] : null;
+    const negDrift = baseOk && minVal < -40;
 
-    renderCalibLiveBars(finger, slice, th, top1, sepRatio);
+    renderCalibLiveBars(finger, slice, th, top1, sepRatio, ptId, claimedBy);
 
     const pct = Math.min(100, Math.max(0, (top1.val / (th * 2.2)) * 100));
     if ($("calib-peak-fill")) {
       $("calib-peak-fill").style.width = `${pct.toFixed(1)}%`;
-      $("calib-peak-fill").style.background = top1.val >= th ? (sepRatio >= 1.5 ? "#10b981" : "#f59e0b") : "#38bdf8";
+      $("calib-peak-fill").style.background = conflictOwner ? "#ef4444" : (top1.val >= th ? (sepRatio >= 1.5 ? "#10b981" : "#f59e0b") : "#38bdf8");
     }
     if ($("calib-live-readout")) {
-      const armTxt = autoOn ? (autoLatch.armed ? " · 自动锁存就绪" : " · 请松开探针复归") : "";
+      const armTxt = conflictOwner
+        ? ` · 冲突(孔#${conflictOwner})`
+        : (autoOn ? (autoLatch.armed ? " · 自动锁存就绪" : " · 请松开探针复归") : "");
       const sepTxt = top1.val >= 25 ? ` · 分离比 ${sepRatio.toFixed(1)}×` : "";
       $("calib-live-readout").textContent = `${FINGER_CN[finger]} 峰值 ${top1.val.toFixed(0)} ΔADC @SDK#${top1.ch}${sepTxt}${armTxt}`;
     }
@@ -1149,22 +1196,22 @@
       if (top1.val < 15) {
         $("calib-top3-strip").innerHTML = `<span class="top3-chip">未按压（等待接触）</span>`;
       } else {
-        const cls1 = sepRatio >= 1.5 ? "primary-ch" : "warn-ch";
+        const cls1 = conflictOwner ? "warn-ch" : (sepRatio >= 1.5 ? "primary-ch" : "warn-ch");
         $("calib-top3-strip").innerHTML =
-          `<span class="top3-chip ${cls1}">#1 SDK${top1.ch}: ${top1.val.toFixed(0)}</span>` +
+          `<span class="top3-chip ${cls1}">#1 SDK${top1.ch}: ${top1.val.toFixed(0)}${conflictOwner ? ` (孔#${conflictOwner}已占)` : ""}</span>` +
           `<span class="top3-chip">#2 SDK${top2.ch}: ${top2.val.toFixed(0)}</span>` +
           `<span class="top3-chip">#3 SDK${top3.ch}: ${top3.val.toFixed(0)}</span>`;
       }
     }
 
-    // Single-operator hands-free Auto-Latch state machine (strictly hardware-only!)
+    // Single-operator hands-free Auto-Latch state machine (strictly hardware-only & collision-blocked!)
     const now = performance.now();
     let holdProgress = 0;
     if (!autoLatch.armed && top1.val < relTh) {
       autoLatch.armed = true;
       autoLatch.holdStartMs = 0;
     }
-    if (isHw && autoOn && !autoLatch.busy) {
+    if (isHw && autoOn && !autoLatch.busy && !conflictOwner) {
       if (autoLatch.armed && top1.val >= th) {
         if (!autoLatch.holdStartMs) autoLatch.holdStartMs = now;
         const elapsed = now - autoLatch.holdStartMs;
@@ -1178,7 +1225,7 @@
       } else if (autoLatch.armed) {
         autoLatch.holdStartMs = 0;
       }
-    } else if (!autoOn) {
+    } else {
       autoLatch.holdStartMs = 0;
     }
 
@@ -1191,11 +1238,14 @@
       const btnHw = $("btn-calib-quick-hw");
       const btnBs = $("btn-calib-quick-base");
       const btnCp = $("btn-calib-hud-capture");
+      const btnSk = $("btn-calib-hud-skip");
       const justCaptured = (now - autoLatch.lastCaptureMs) < 1300;
 
       btnHw.style.display = isHw ? "none" : "";
-      btnBs.style.display = (isHw && !baseOk) ? "" : "none";
-      btnCp.style.display = (isHw && !autoOn && top1.val >= th) ? "" : "none";
+      btnBs.style.display = (isHw && (!baseOk || negDrift)) ? "" : "none";
+      btnBs.textContent = negDrift ? "重采空载基线" : "一键采空载基线";
+      btnCp.style.display = (isHw && !autoOn && top1.val >= th && !conflictOwner) ? "" : "none";
+      if (btnSk) btnSk.style.display = isHw ? "" : "none";
 
       let cls = "state-idle";
       if (!isHw) {
@@ -1211,17 +1261,26 @@
         sEl.textContent = `当前读数 ${top1.val.toFixed(0)} ΔADC（松手彻底脱离后自动准备下一孔，防止重复误录）`;
         pEl.style.width = "100%";
         pEl.style.background = "#38bdf8";
+      } else if (conflictOwner) {
+        cls = "state-danger";
+        tEl.textContent = `🚫 通道冲突！当前触发的是 SDK#${top1.ch}（已被【孔 #${conflictOwner}】占领），目标应按【孔 #${ptId}】`;
+        sEl.textContent = `已自动拦截防误录！请改按物理孔 #${ptId}；若需重采孔 #${conflictOwner}，请先点击下方点阵里的 #${conflictOwner}。`;
+        pEl.style.width = "100%";
+        pEl.style.background = "#ef4444";
       } else if (justCaptured && top1.val < th) {
         cls = "state-ok";
         tEl.textContent = `${autoLatch.lastCaptureMsg} → 请按下一孔【${FINGER_CN[finger]} · 孔 #${ptId}】`;
         sEl.textContent = `空载已复归 (${top1.val.toFixed(0)} ΔADC) · ${autoOn ? "自动锁存就绪：下压稳住 0.35s 自动录入" : "压过阈值变绿后按空格键录入"}`;
         pEl.style.width = "0%";
       } else if (top1.val >= th) {
+        const chNote = top1.ch === ptId
+          ? `命中 SDK#${top1.ch}（与孔号一致）`
+          : `命中未占用新通道 SDK#${top1.ch}（双射标定允许跨号，请确认探针正按在物理孔 #${ptId}）`;
         if (autoOn) {
           cls = "state-holding";
           const quality = sepRatio >= 1.5 ? `单点干净 (${sepRatio.toFixed(1)}×)` : `串扰偏高 (${sepRatio.toFixed(1)}×，请摆正垂直孔轴)`;
           tEl.textContent = `⏳ 检测到按压【${FINGER_CN[finger]} · 孔 #${ptId}】— 稳住别晃 (${Math.round(holdProgress)}%)`;
-          sEl.textContent = `主通道 SDK#${top1.ch} = ${top1.val.toFixed(0)} ΔADC · ${quality} · 满 0.35 秒自动滴声录入`;
+          sEl.textContent = `${chNote} = ${top1.val.toFixed(0)} ΔADC · ${quality} · 满 0.35s 自动录入`;
           pEl.style.width = `${holdProgress.toFixed(0)}%`;
           pEl.style.background = sepRatio >= 1.5 ? "#10b981" : "#f59e0b";
         } else {
@@ -1229,7 +1288,7 @@
           tEl.textContent = sepRatio >= 1.5
             ? `🟢 接触稳定！请现在按【空格键】录入【${FINGER_CN[finger]} · 孔 #${ptId}】`
             : `🟡 接触过阈值但串扰偏高 (${sepRatio.toFixed(1)}×) — 调垂直后按【空格键】录入孔 #${ptId}`;
-          sEl.textContent = `主通道 SDK#${top1.ch} = ${top1.val.toFixed(0)} ΔADC · 录入后松开探针即可自动跳下一孔`;
+          sEl.textContent = `${chNote} = ${top1.val.toFixed(0)} ΔADC · 录入后松开探针即可自动跳下一孔`;
           pEl.style.width = "100%";
           pEl.style.background = sepRatio >= 1.5 ? "#10b981" : "#f59e0b";
         }
@@ -1240,9 +1299,10 @@
         pEl.style.width = `${Math.min(100, (top1.val / th) * 100).toFixed(0)}%`;
         pEl.style.background = "#f59e0b";
       } else {
-        cls = "state-idle";
+        cls = negDrift ? "state-warn" : "state-idle";
         tEl.textContent = `👉 准备就绪：请用 Ø1.6mm 探针垂直轻压【${FINGER_CN[finger]} · 孔 #${ptId}】`;
-        sEl.textContent = `空载平稳 (${top1.val.toFixed(0)} / 阈值 ${th} ΔADC) · ${autoOn ? "自动锁存已开：压过阈值稳住 0.35s 滴声自动录入" : "手动模式：压过阈值变绿后按空格键录入"}`;
+        const driftHint = negDrift ? ` · ⚠️ SDK#${minCh} 呈负基线 (${Math.round(minVal)})，松手后建议点右侧「重采空载基线」` : "";
+        sEl.textContent = `空载平稳 (${top1.val.toFixed(0)} / 阈值 ${th} ΔADC · 黄标=孔#${ptId}同号位)${driftHint}`;
         pEl.style.width = `${Math.min(100, (top1.val / th) * 100).toFixed(0)}%`;
         pEl.style.background = "#38bdf8";
       }
@@ -2254,6 +2314,26 @@
   async function captureLiveCalibPoint(fromAutoLatch = false) {
     const finger = $("calib-finger").value;
     const ptId = Number($("calib-point-id").value) || 1;
+    if (!fromAutoLatch && LAST_LIVE_FRAME) {
+      const fIdx = FINGERS.indexOf(finger);
+      const vec = LAST_LIVE_FRAME.touch_delta_sdk_115 || LAST_LIVE_FRAME.touch_delta_115;
+      if (fIdx >= 0 && vec) {
+        const s0 = FINGER_SPLITS[fIdx], s1 = FINGER_SPLITS[fIdx + 1];
+        let bestCh = 1, bestVal = -1e9;
+        for (let i = s0; i < s1; i++) {
+          const v = Number(vec[i]) || 0;
+          if (v > bestVal) { bestVal = v; bestCh = i - s0 + 1; }
+        }
+        const claimedBy = getClaimedSdkMap(finger, ptId);
+        if (claimedBy[bestCh]) {
+          const ok = window.confirm(
+            `通道冲突提醒：当前峰值是 SDK#${bestCh}，它已被【孔 #${claimedBy[bestCh]}】占领！\n` +
+            `确定仍要把它录入到【孔 #${ptId}】吗？（按“取消”可防误录）`
+          );
+          if (!ok) return;
+        }
+      }
+    }
     const res = await fetch("/api/calibration/live/capture_point", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3074,6 +3154,26 @@
     }
     if ($("btn-calib-hud-capture")) {
       $("btn-calib-hud-capture").addEventListener("click", () => captureLiveCalibPoint(false));
+    }
+    if ($("btn-calib-hud-skip")) {
+      $("btn-calib-hud-skip").addEventListener("click", () => {
+        const finger = $("calib-finger").value;
+        const maxPt = finger === "thumb" ? 31 : 21;
+        const cur = Number($("calib-point-id").value) || 1;
+        const sess = CALIB_STATUS && CALIB_STATUS.live_sessions ? CALIB_STATUS.live_sessions[finger] : null;
+        const capSet = new Set(sess && sess.captured_ids ? sess.captured_ids : []);
+        let nextId = null;
+        for (let k = cur + 1; k <= maxPt; k++) {
+          if (!capSet.has(k)) { nextId = k; break; }
+        }
+        if (nextId === null) {
+          for (let k = 1; k < cur; k++) {
+            if (!capSet.has(k)) { nextId = k; break; }
+          }
+        }
+        $("calib-point-id").value = nextId !== null ? nextId : ((cur % maxPt) + 1);
+        renderCalibCADGuide(finger);
+      });
     }
     $("btn-download-map").addEventListener("click", async () => {
       const stRes = await fetch("/api/calibration/status");
