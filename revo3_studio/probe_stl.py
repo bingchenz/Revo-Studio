@@ -4,12 +4,15 @@ Dimensions are derived directly from the registered CAD taxel pitch of Revo3 U21
   - Thumb minimum nearest-neighbor taxel pitch = 2.57 mm (p10 = 2.62 mm, median = 3.24 mm)
   - Four fingers minimum pitch = 3.30 mm (median = 5.38 mm)
 Therefore:
-  1. Single-taxel bijection probe uses a Ø1.8 mm hemispherical tip (0.70 * 2.57 mm) so a
-     normal press excites one dominant taxel without bridging adjacent thumb taxels, while
-     the spherical dome avoids puncturing the silicone fingertip cover.
-  2. Multi-taxel spread / PSF probe uses a Ø6.0 mm hemispherical tip to excite a controlled
-     local neighborhood for empirical silicone spread-radius calibration.
-  3. Both share an ergonomic insulated 95 mm handle (Ø10.0 mm body, >= 80 mm hand clearance)
+  1. Slim single-taxel drill-jig probe (`point_1p6mm`, recommended for un-oversized FDM jig bores)
+     uses a Ø1.6 mm hemispherical tip (0.62 * 2.57 mm), providing +0.50 mm diametral clearance inside
+     thumb Ø2.10 mm bores and +0.60 mm inside 4-finger Ø2.20 mm bores to absorb typical 0.15-0.25 mm
+     FDM hole shrinkage without reaming while maintaining 4x nozzle width on a 0.4 mm nozzle.
+  2. Standard single-taxel bijection probe (`point_1p8mm`) uses a Ø1.8 mm hemispherical tip
+     (0.70 * 2.57 mm) for resin/well-calibrated printers or freehand pressing.
+  3. Multi-taxel spread / PSF probe (`spread_6p0mm`) uses a Ø6.0 mm hemispherical tip to excite a
+     controlled local neighborhood (without the jig cap) for empirical silicone PSF verification.
+  4. All share an ergonomic insulated ~106-109 mm handle (Ø10.0 mm body, >= 78 mm hand clearance)
      to prevent parasitic human capacitance coupling during capacitive/piezoresistive readout.
 """
 from __future__ import annotations
@@ -160,9 +163,17 @@ def build_probe_profile_mm(
 
 
 def generate_all_probes(out_dir: Path) -> dict[str, Any]:
-    """Generate the Revo3 U21T Ø1.8 mm point probe and Ø6.0 mm PSF spread probe STLs."""
+    """Generate the Revo3 U21T Ø1.6 mm slim point probe, Ø1.8 mm point probe, and Ø6.0 mm spread probe STLs."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    p16 = build_probe_profile_mm(tip_diameter_mm=1.6, tip_shank_len_mm=12.0)
+    t16 = _revolve_profile_to_triangles(p16, n_seg=48)
+    m16 = _write_binary_stl(
+        out_dir / "revo3_probe_point_1p6mm.stl",
+        t16,
+        "Revo3 U21T 1.6mm Slim Hemispherical Drill-Jig Probe (mm, print tip-up)",
+    )
 
     p18 = build_probe_profile_mm(tip_diameter_mm=1.8, tip_shank_len_mm=12.0)
     t18 = _revolve_profile_to_triangles(p18, n_seg=48)
@@ -187,6 +198,8 @@ def generate_all_probes(out_dir: Path) -> dict[str, Any]:
             "thumb_min_pitch_mm": 2.57,
             "thumb_median_pitch_mm": 3.24,
             "four_finger_min_pitch_mm": 3.30,
+            "slim_point_probe_diameter_mm": 1.6,
+            "slim_point_probe_to_min_pitch_ratio": round(1.6 / 2.57, 3),
             "point_probe_diameter_mm": 1.8,
             "point_probe_to_min_pitch_ratio": round(1.8 / 2.57, 3),
             "spread_probe_diameter_mm": 6.0,
@@ -203,6 +216,7 @@ def generate_all_probes(out_dir: Path) -> dict[str, Any]:
             "post_processing": "Lightly polish hemispherical tip with 800-1000 grit sandpaper to remove z-seam burrs before touching silicone",
         },
         "files": {
+            "point_1p6mm": m16,
             "point_1p8mm": m18,
             "spread_6p0mm": m60,
         },

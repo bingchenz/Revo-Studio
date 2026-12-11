@@ -5,6 +5,8 @@
     "thumb_min_pitch_mm": 2.57,
     "thumb_median_pitch_mm": 3.24,
     "four_finger_min_pitch_mm": 3.3,
+    "slim_point_probe_diameter_mm": 1.6,
+    "slim_point_probe_to_min_pitch_ratio": 0.623,
     "point_probe_diameter_mm": 1.8,
     "point_probe_to_min_pitch_ratio": 0.7,
     "spread_probe_diameter_mm": 6.0
@@ -21,6 +23,17 @@
     "post_processing": "Lightly polish hemispherical tip with 800-1000 grit sandpaper to remove z-seam burrs before touching silicone"
   },
   "files": {
+    "point_1p6mm": {
+      "path": "revo3_probe_point_1p6mm.stl",
+      "triangles": 3456,
+      "volume_mm3": 7169.34,
+      "bbox_mm": [
+        13.0,
+        13.0,
+        111.3
+      ],
+      "filename": "revo3_probe_point_1p6mm.stl"
+    },
     "point_1p8mm": {
       "path": "revo3_probe_point_1p8mm.stl",
       "triangles": 3456,
@@ -46,18 +59,19 @@
     "jig_thumb_31pt": {
       "filename": "revo3_jig_thumb_31pt.stl",
       "path": "revo3_jig_thumb_31pt.stl",
-      "triangles": 177712,
-      "volume_mm3": 3119.53,
+      "triangles": 183008,
+      "volume_mm3": 3099.12,
       "bbox_mm": [
-        28.66,
-        24.99,
-        26.87
+        28.78,
+        25.37,
+        26.78
       ],
-      "size_mb": 8.47,
+      "size_mb": 8.73,
       "build": {
         "params": {
           "name": "thumb_31pt",
-          "clearance_mm": 0.45,
+          "clearance_mm": 0.35,
+          "sensor_clearance_mm": 0.9,
           "wall_mm": 1.8,
           "z_skirt_mm": 10.5,
           "hole_diameter_mm": 2.1,
@@ -66,37 +80,48 @@
           "slot_center_y_mm": -0.6,
           "slot_top_below_tip_mm": 7.5,
           "mouth_chamfer_mm": 0.9,
+          "taxel_keepout_radius_mm": 2.8,
+          "datum_safe_radius_mm": 3.9,
           "pitch_mm": 0.25
         },
-        "elapsed_s": 1.27,
-        "vertices": 88796,
-        "triangles": 177712,
+        "elapsed_s": 1.97,
+        "vertices": 91443,
+        "triangles": 183008,
         "is_watertight": true,
         "is_winding_consistent": true,
         "is_volume": true,
         "components": 1,
-        "volume_mm3": 3119.53,
+        "volume_mm3": 3099.12,
         "bbox_mm": [
-          28.66,
-          24.99,
-          26.87
+          28.78,
+          25.37,
+          26.78
         ]
       },
       "verification": {
-        "sweep_min_clearance_mm": 0.52,
-        "sweep_min_sdf_mm": 0.575,
+        "sweep_min_clearance_mm": 0.465,
+        "sweep_min_sdf_mm": 0.578,
         "sweep_penetrations": 0,
+        "datum_land_min_clearance_mm": 0.465,
+        "datum_land_p05_clearance_mm": 0.536,
+        "sensor_zone_min_clearance_mm": 0.979,
+        "sensor_zone_p05_clearance_mm": 1.082,
+        "sensor_zone_median_clearance_mm": 1.192,
+        "worst_taxel_standoff": {
+          "id": 29,
+          "min_gap_mm": 1.01
+        },
         "pip_clearance": {
           "q=-10deg": {
             "min_dist_mm": 2.81,
             "penetrations": 0
           },
           "q=+0deg": {
-            "min_dist_mm": 2.94,
+            "min_dist_mm": 2.95,
             "penetrations": 0
           },
           "q=+15deg": {
-            "min_dist_mm": 3.05,
+            "min_dist_mm": 3.03,
             "penetrations": 0
           },
           "q=+30deg": {
@@ -104,86 +129,95 @@
             "penetrations": 0
           }
         },
+        "probe_1p6mm_blocked_taxels": [],
+        "min_probe_1p6mm_radial_clearance_mm": 0.229,
         "probe_1p8mm_blocked_taxels": [],
-        "min_probe_radial_clearance_mm": 0.142,
-        "max_probe_reach_depth_mm": 5.26,
+        "min_probe_radial_clearance_mm": 0.229,
+        "min_probe_1p8mm_radial_clearance_mm": 0.129,
+        "max_probe_reach_depth_mm": 5.56,
         "open_rim_holes": []
       }
     },
     "jig_four_finger_21pt": {
       "filename": "revo3_jig_four_finger_21pt.stl",
       "path": "revo3_jig_four_finger_21pt.stl",
-      "triangles": 182492,
-      "volume_mm3": 3510.41,
+      "triangles": 196060,
+      "volume_mm3": 3707.52,
       "bbox_mm": [
-        24.45,
-        27.1,
-        29.17
+        25.13,
+        27.67,
+        30.37
       ],
-      "size_mb": 8.7,
+      "size_mb": 9.35,
       "build": {
         "params": {
           "name": "four_finger_21pt",
-          "clearance_mm": 0.45,
+          "clearance_mm": 0.35,
+          "sensor_clearance_mm": 0.9,
           "wall_mm": 1.85,
-          "z_skirt_mm": 3.8,
+          "z_skirt_mm": 3.0,
           "hole_diameter_mm": 2.2,
           "countersink_mm": 0.25,
           "slot_width_mm": 4.6,
           "slot_center_y_mm": 0.0,
           "slot_top_below_tip_mm": 7.0,
           "mouth_chamfer_mm": 0.8,
+          "taxel_keepout_radius_mm": 2.8,
+          "datum_safe_radius_mm": 3.9,
           "pitch_mm": 0.25
         },
-        "elapsed_s": 1.17,
-        "vertices": 91206,
-        "triangles": 182492,
+        "elapsed_s": 1.57,
+        "vertices": 97990,
+        "triangles": 196060,
         "is_watertight": true,
         "is_winding_consistent": true,
         "is_volume": true,
         "components": 1,
-        "volume_mm3": 3510.41,
+        "volume_mm3": 3707.52,
         "bbox_mm": [
-          24.45,
-          27.1,
-          29.17
+          25.13,
+          27.67,
+          30.37
         ]
       },
       "verification": {
-        "sweep_min_clearance_mm": 0.489,
-        "sweep_min_sdf_mm": 0.59,
+        "sweep_min_clearance_mm": 0.394,
+        "sweep_min_sdf_mm": 0.494,
         "sweep_penetrations": 0,
+        "datum_land_min_clearance_mm": 0.394,
+        "datum_land_p05_clearance_mm": 0.505,
+        "sensor_zone_min_clearance_mm": 0.924,
+        "sensor_zone_p05_clearance_mm": 1.003,
+        "sensor_zone_median_clearance_mm": 1.133,
+        "worst_taxel_standoff": {
+          "id": 21,
+          "min_gap_mm": 0.924
+        },
         "pip_clearance": {
           "q=-10deg": {
-            "min_dist_mm": 2.44,
+            "min_dist_mm": 2.09,
             "penetrations": 0
           },
           "q=+0deg": {
-            "min_dist_mm": 2.65,
+            "min_dist_mm": 2.49,
             "penetrations": 0
           },
           "q=+15deg": {
-            "min_dist_mm": 2.67,
+            "min_dist_mm": 2.53,
             "penetrations": 0
           },
           "q=+30deg": {
-            "min_dist_mm": 2.61,
+            "min_dist_mm": 2.48,
             "penetrations": 0
           }
         },
+        "probe_1p6mm_blocked_taxels": [],
+        "min_probe_1p6mm_radial_clearance_mm": 0.278,
         "probe_1p8mm_blocked_taxels": [],
-        "min_probe_radial_clearance_mm": 0.193,
-        "max_probe_reach_depth_mm": 8.49,
-        "open_rim_holes": [
-          {
-            "id": 15,
-            "enclosed": "10/12"
-          },
-          {
-            "id": 17,
-            "enclosed": "11/12"
-          }
-        ]
+        "min_probe_radial_clearance_mm": 0.278,
+        "min_probe_1p8mm_radial_clearance_mm": 0.178,
+        "max_probe_reach_depth_mm": 9.26,
+        "open_rim_holes": []
       }
     },
     "jig_hole_id_map": {
@@ -197,21 +231,36 @@
   },
   "jig_design": {
     "four_finger_mold_equivalence": "All 4 fingers (index/middle/ring/little) share the exact same rigid CAD mold (vertex diff = 0.000 mm, taxel pos diff <= 0.13 mm, identical IDs 1..21) -> print 2 caps total.",
+    "zero_preload_datum_architecture": {
+      "datum_clearance_mm": 0.35,
+      "sensor_vault_clearance_mm": 0.9,
+      "taxel_keepout_radius_mm": 2.8,
+      "thumb_datum_lands": [
+        "Twin dorsal fingernail rails (x <= -6.2 mm, flanking dorsal flex slot)",
+        "Proximal rigid base collar (z in [10.5, 13.0] mm, masked strictly clear of taxels 23/27/31)",
+        "Top-dome central axial stop pad (taxel-free crown between id 2/3 and id 6/7)"
+      ],
+      "four_finger_datum_lands": [
+        "Twin dorsal fingernail rails + dorsal-tip axial stop crown (x <= -4.2 mm, up to z=30.55 mm)",
+        "Proximal ~210-deg rigid hinge C-collar (z in [3.0, 9.4] mm, x <= +3.8 mm: dorsal + ±Y cheeks)"
+      ]
+    },
     "slip_on_fit_features": [
-      "Undercut-free monotonic swept-insertion inner cavity along fingertip axis",
-      "0.45 mm nominal radial clearance + 45-deg proximal lead-in chamfer for tacky silicone",
-      "Wide dorsal (-X fingernail side, zero taxels) longitudinal flex-relief slot with circular stress-relief end",
-      "Proximal skirt verified >= 2.4 mm clear of PIP_Link across DIP q in [-10 deg, +30 deg]"
+      "Undercut-free monotonic swept-insertion inner cavity along fingertip axis (zero sweep penetrations)",
+      "Spatially-varying zero-preload cavity: 0.35 mm nominal (0.41-0.46 mm measured) locating datum lands on taxel-free housing vs 0.90 mm nominal (0.92-1.19 mm measured) floating vault over ALL 115 taxels",
+      "Wide dorsal (-X fingernail side, zero taxels) longitudinal flex-relief slot with circular stress-relief end + 45-deg mouth chamfer",
+      "Proximal skirt verified clear of PIP_Link across DIP q in [-10 deg, +30 deg] (zero penetrations)",
+      "Guide bores kept un-oversized (Thumb Ø2.10 mm, 4-Finger Ø2.20 mm); paired with Ø1.60 mm slim probe (+0.50/+0.60 mm diametral clearance absorbs FDM hole shrinkage)"
     ],
     "print_settings": {
       "material": "Insulating PETG (preferred for dorsal flex elasticity) or PLA (never carbon-fiber/conductive)",
       "orientation": "Mouth-down (flat proximal skirt Z=0 on build plate, dome apex UP)",
       "nozzle_mm": 0.4,
       "layer_height_mm": 0.12,
-      "wall_generator": "Arachne (critical for 0.43 mm ligament between thumb holes 16 & 22)",
+      "wall_generator": "Arachne (critical for ~0.42 mm ligament between thumb holes 16 & 22)",
       "wall_loops": 3,
-      "supports": "None required (flat Z=0 mouth, gentle dome bridge at top apex)",
-      "xy_hole_compensation_mm": "+0.05 to +0.10 mm if your printer shrinks small holes so Ø1.8 mm probe slides freely"
+      "supports": "None required (flat Z=0 mouth, gentle smooth internal transitions <= 30 deg)",
+      "recommended_probe": "revo3_probe_point_1p6mm.stl (Ø1.60 mm slim tip -> zero reaming needed on un-oversized bores)"
     }
   }
 }

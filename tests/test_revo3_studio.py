@@ -116,13 +116,14 @@ def test_current_referenced_thresholds_and_parity():
 
 def test_probe_stls_are_watertight(tmp_path: Path):
     specs = generate_all_probes(tmp_path)
+    p16 = Path(specs["files"]["point_1p6mm"]["path"])
     p18 = Path(specs["files"]["point_1p8mm"]["path"])
     p60 = Path(specs["files"]["spread_6p0mm"]["path"])
-    assert p18.exists() and p60.exists()
+    assert p16.exists() and p18.exists() and p60.exists()
 
     import trimesh
 
-    for p in (p18, p60):
+    for p in (p16, p18, p60):
         mesh = trimesh.load(p, force="mesh")
         assert mesh.is_watertight, f"{p.name} must be strictly watertight"
         assert mesh.volume > 5000.0
@@ -542,15 +543,22 @@ def test_fingertip_drill_jigs_watertight_and_downloadable():
         assert mesh.bounds[0, 2] == pytest.approx(0.0, abs=0.05)
         ver = entry["verification"]
         assert ver["sweep_penetrations"] == 0
-        assert ver["sweep_min_clearance_mm"] >= 0.40
+        assert ver["sweep_min_clearance_mm"] >= 0.35
+        assert ver["datum_land_min_clearance_mm"] <= 0.50
+        assert ver["sensor_zone_min_clearance_mm"] >= 0.85
+        assert ver["sensor_zone_min_clearance_mm"] > ver["datum_land_min_clearance_mm"] + 0.45
+        assert ver["open_rim_holes"] == []
+        assert ver["probe_1p6mm_blocked_taxels"] == []
+        assert ver["min_probe_1p6mm_radial_clearance_mm"] >= 0.22
         assert ver["probe_1p8mm_blocked_taxels"] == []
         assert all(v["penetrations"] == 0 for v in ver["pip_clearance"].values())
 
+    assert (probes_dir / "revo3_probe_point_1p6mm.stl").exists()
     assert (probes_dir / "revo3_jig_hole_id_map.png").exists()
     assert (probes_dir / "revo3_jig_verification_cutaway.png").exists()
 
     app = create_app(data_dirs=[], probes_dir=probes_dir)
     client = TestClient(app)
-    for route in ("point_1p8mm", "spread_6p0mm", "jig_thumb", "jig_four_finger", "jig_id_map", "jig_cutaway", "specs"):
+    for route in ("point_1p6mm", "point_1p8mm", "spread_6p0mm", "jig_thumb", "jig_four_finger", "jig_id_map", "jig_cutaway", "specs"):
         resp = client.get(f"/api/probes/{route}")
         assert resp.status_code == 200 and len(resp.content) > 500

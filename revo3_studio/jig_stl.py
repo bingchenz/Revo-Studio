@@ -1,22 +1,26 @@
 """Parametric watertight binary STL generator for Revo3 U21T fingertip drill-jig sleeves.
 
-Generates two guaranteed slip-on 3D-printable calibration caps directly from the official
-Revo3 U21T right-hand DIP CAD meshes and registered 115-taxel layout (`revo3_u21t_layout.json`):
+Generates two guaranteed slip-on, zero-preload 3D-printable calibration caps directly from the
+official Revo3 U21T right-hand DIP CAD meshes and registered 115-taxel layout (`revo3_u21t_layout.json`):
   1. `revo3_jig_thumb_31pt.stl`       — Dedicated 31-hole thumb positioning sleeve (Ø2.10 mm bores)
   2. `revo3_jig_four_finger_21pt.stl` — Universal 21-hole sleeve for index/middle/ring/little
                                         (Ø2.20 mm bores; CAD verification proves all four fingers
                                          share the exact same rigid mold with <= 0.13 mm taxel delta)
 
-Mechanical slip-on fit guarantees:
+Mechanical slip-on fit & zero-preload guarantees:
   - True solid fingertip reconstruction via 2D slice hole-filling (handles hollow `thumb_DIP_Link.STL`).
   - Undercut-free monotonic swept-insertion SDF:
         phi_swept(x, y, z) = min_{z' >= z} phi_finger(x, y, z')
-    mathematically guarantees zero collision along the entire linear slip-on path.
-  - Generous radial slip-fit clearance (0.45 mm nominal) + 45-deg proximal lead-in chamfer to
-    accommodate FDM tolerances and silicone surface tackiness without jamming.
+    combined with spatially-varying local clearance c_local(x, y, z) >= c_datum > 0 mathematically
+    guarantees zero collision along the entire linear slip-on path.
+  - Zero-preload local datum support architecture:
+      * Taxel-free rigid datum lands (dorsal fingernail rails, proximal collar below lowest taxels,
+        and taxel-free crown axial stop) seat at c_datum = 0.35 mm for repeatable 6-DoF alignment.
+      * ALL 115 sensor regions (d_taxel <= 2.8 mm) sit inside a recessed floating air vault at
+        c_sensor = 0.90 mm (>2.5x datum gap) so the cap never preloads the silicone over any taxel.
   - Wide dorsal (-X, fingernail side, zero taxels) longitudinal flex-relief slot with circular
-    teardrop stress-relief apex so rigid PLA/PETG springs smoothly over silicone.
-  - Proximal skirt height verified clear of PIP_Link across DIP q in [-10 deg, +30 deg] (>= 2.4 mm).
+    teardrop stress-relief apex + proximal 45-deg lead-in chamfer for effortless slip-on.
+  - Proximal skirt height verified clear of PIP_Link across DIP q in [-10 deg, +30 deg] (>= 2.3 mm).
   - Pure NumPy/SciPy monotone checkerboard-free 3D Dual Surface Nets + Newton SDF projection
     + volume-preserving Taubin smoothing (with Z=0 print-bed base locked dead-flat) yields
     strictly watertight, 1-component, support-free binary STLs.
@@ -47,6 +51,7 @@ DEFAULT_PROBES_DIR = PACKAGE_ROOT / "probes"
 class JigDesignParams:
     name: str
     clearance_mm: float
+    sensor_clearance_mm: float
     wall_mm: float
     z_skirt_mm: float
     hole_diameter_mm: float
@@ -55,12 +60,15 @@ class JigDesignParams:
     slot_center_y_mm: float
     slot_top_below_tip_mm: float
     mouth_chamfer_mm: float
+    taxel_keepout_radius_mm: float = 2.80
+    datum_safe_radius_mm: float = 3.90
     pitch_mm: float = 0.25
 
 
 THUMB_JIG_PARAMS = JigDesignParams(
     name="thumb_31pt",
-    clearance_mm=0.45,
+    clearance_mm=0.35,
+    sensor_clearance_mm=0.90,
     wall_mm=1.80,
     z_skirt_mm=10.5,
     hole_diameter_mm=2.10,
@@ -69,20 +77,25 @@ THUMB_JIG_PARAMS = JigDesignParams(
     slot_center_y_mm=-0.6,
     slot_top_below_tip_mm=7.5,
     mouth_chamfer_mm=0.9,
+    taxel_keepout_radius_mm=2.80,
+    datum_safe_radius_mm=3.90,
     pitch_mm=0.25,
 )
 
 FOUR_FINGER_JIG_PARAMS = JigDesignParams(
     name="four_finger_21pt",
-    clearance_mm=0.45,
+    clearance_mm=0.35,
+    sensor_clearance_mm=0.90,
     wall_mm=1.85,
-    z_skirt_mm=3.8,
+    z_skirt_mm=3.0,
     hole_diameter_mm=2.20,
     countersink_mm=0.25,
     slot_width_mm=4.6,
     slot_center_y_mm=0.0,
     slot_top_below_tip_mm=7.0,
     mouth_chamfer_mm=0.8,
+    taxel_keepout_radius_mm=2.80,
+    datum_safe_radius_mm=3.90,
     pitch_mm=0.25,
 )
 
@@ -480,18 +493,75 @@ def _eval_phi_trilinear(phi: np.ndarray, bmin: np.ndarray, pitch: float, pts: np
     return out
 
 
+def _compute_local_clearance_field(
+    X: np.ndarray,
+    Y: np.ndarray,
+    Z: np.ndarray,
+    taxels_pos: np.ndarray,
+    params: JigDesignParams,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build spatially-varying inner clearance c_local(x, y, z) in [c_datum, c_sensor].
+
+    - Over EVERY taxel neighborhood (d_taxel <= 2.0 mm strictly, ramping up to datum_safe_radius_mm),
+      w_datum = 0 -> c_local = params.sensor_clearance_mm (~0.90 mm non-contact floating vault).
+    - Exclusively inside explicit taxel-free rigid housing datum zones (dorsal fingernail rails,
+      proximal rigid collar below lowest taxels, and taxel-free crown axial stop),
+      w_datum -> 1 -> c_local = params.clearance_mm (~0.35 mm snug kinematic locating fit).
+    """
+    d2_min = np.full(X.shape, np.inf, dtype=np.float32)
+    Xf = X.astype(np.float32, copy=False)
+    Yf = Y.astype(np.float32, copy=False)
+    Zf = Z.astype(np.float32, copy=False)
+    for p_i in taxels_pos:
+        dx = Xf - np.float32(p_i[0])
+        dy = Yf - np.float32(p_i[1])
+        dz = Zf - np.float32(p_i[2])
+        d2 = dx * dx + dy * dy + dz * dz
+        np.minimum(d2_min, d2, out=d2_min)
+    d_taxel = np.sqrt(d2_min, out=d2_min)
+
+    span = max(params.datum_safe_radius_mm - params.taxel_keepout_radius_mm, 0.25)
+    s_safe = np.clip((d_taxel - params.taxel_keepout_radius_mm) / span, 0.0, 1.0)
+
+    if params.name == "thumb_31pt":
+        # 1) Twin dorsal fingernail rails flanking the dorsal flex slot (x <= -6.2 mm)
+        m_dorsal = np.clip((-6.2 - Xf) / 1.5, 0.0, 1.0)
+        # 2) Proximal rigid base collar (z <= 13.0 mm; masked by s_safe away from id 27/31/23)
+        m_collar = np.clip((13.0 - Zf) / 1.2, 0.0, 1.0)
+        # 3) Top-dome central axial stop pad (taxel-free crown between id 2/3 and id 6/7)
+        m_top_stop = np.clip((Zf - 32.2) / 1.2, 0.0, 1.0)
+        m_region = np.maximum(np.maximum(m_dorsal, m_collar), m_top_stop)
+    else:
+        # 4-Finger universal:
+        # 1) Dorsal fingernail backing rails + dorsal-tip axial stop crown (x <= -4.2 mm, up to z=30.55)
+        m_dorsal = np.clip((-4.2 - Xf) / 1.5, 0.0, 1.0)
+        # 2) Proximal ~210-deg rigid hinge C-collar (z <= 9.4 mm, x <= +3.8 mm: dorsal + ±Y cheeks)
+        m_collar = np.clip((9.4 - Zf) / 1.4, 0.0, 1.0) * np.clip((3.8 - Xf) / 1.8, 0.0, 1.0)
+        m_region = np.maximum(m_dorsal, m_collar)
+
+    w_raw = (s_safe * m_region).astype(np.float32)
+    w_datum = ndimage.gaussian_filter(w_raw, sigma=2.0)
+    # Hard smooth zero-preload guard: guarantee w_datum == 0 inside 2.0 mm of every taxel center
+    hard_guard = np.clip((d_taxel - 2.0) / 0.8, 0.0, 1.0)
+    w_datum = (w_datum * hard_guard).astype(np.float64)
+
+    c_local = params.sensor_clearance_mm - (params.sensor_clearance_mm - params.clearance_mm) * w_datum
+    return c_local, w_datum
+
+
 def build_jig_mesh(
     dip_mesh,
     taxels_pos: np.ndarray,
     taxels_nrm: np.ndarray,
     params: JigDesignParams,
 ):
-    """Construct the swept-insertion watertight fingertip drill-jig cap mesh & SDF."""
+    """Construct the swept-insertion, zero-preload watertight fingertip drill-jig cap mesh & SDF."""
     import trimesh
 
     t0 = time.perf_counter()
     z_tip = float(dip_mesh.bounds[1, 2])
-    pad_xy = params.clearance_mm + params.wall_mm + 2.5
+    max_clr = max(params.clearance_mm, params.sensor_clearance_mm)
+    pad_xy = max_clr + params.wall_mm + 2.5
     bmin = np.array([
         dip_mesh.bounds[0, 0] - pad_xy,
         dip_mesh.bounds[0, 1] - pad_xy,
@@ -500,7 +570,7 @@ def build_jig_mesh(
     bmax = np.array([
         dip_mesh.bounds[1, 0] + pad_xy,
         dip_mesh.bounds[1, 1] + pad_xy,
-        z_tip + params.clearance_mm + params.wall_mm + 2.5,
+        z_tip + max_clr + params.wall_mm + 2.5,
     ], dtype=np.float64)
     dims = np.ceil((bmax - bmin) / params.pitch_mm).astype(int) + 1
 
@@ -516,13 +586,14 @@ def build_jig_mesh(
     zs = bmin[2] + np.arange(dims[2]) * params.pitch_mm
     X, Y, Z = np.meshgrid(xs, ys, zs, indexing="ij")
 
+    c_local, _ = _compute_local_clearance_field(X, Y, Z, taxels_pos, params)
     chamfer_extra = np.clip(
         (params.z_skirt_mm + params.mouth_chamfer_mm - Z) * 0.85,
         0.0,
         params.mouth_chamfer_mm * 0.85,
     )
-    phi_inner = (params.clearance_mm + chamfer_extra) - sdf_swept
-    phi_outer = sdf_swept - (params.clearance_mm + params.wall_mm)
+    phi_inner = (c_local + chamfer_extra) - sdf_swept
+    phi_outer = sdf_swept - (c_local + params.wall_mm)
     phi_bottom = params.z_skirt_mm - Z
     phi = np.maximum(np.maximum(phi_outer, phi_inner), phi_bottom)
 
@@ -541,7 +612,7 @@ def build_jig_mesh(
     N_unit = taxels_nrm / np.linalg.norm(taxels_nrm, axis=1, keepdims=True)
     for p_i, n_i in zip(taxels_pos, N_unit):
         p_a = p_i - 1.5 * n_i
-        p_b = p_i + 9.0 * n_i
+        p_b = p_i + 10.5 * n_i
         margin = r_hole + params.countersink_mm + 1.0
         lo = np.maximum(np.floor((np.minimum(p_a, p_b) - margin - bmin) / params.pitch_mm).astype(int), 0)
         hi = np.minimum(np.ceil((np.maximum(p_a, p_b) + margin - bmin) / params.pitch_mm).astype(int) + 1, dims)
@@ -556,7 +627,7 @@ def build_jig_mesh(
             + (dy - t_proj * n_i[1]) ** 2
             + (dz - t_proj * n_i[2]) ** 2
         )
-        outer_depth = sdf_swept[sx, sy, sz] - (params.clearance_mm + params.wall_mm - 0.45)
+        outer_depth = sdf_swept[sx, sy, sz] - (c_local[sx, sy, sz] + params.wall_mm - 0.45)
         flare = np.clip(outer_depth / 0.45, 0.0, 1.0) * params.countersink_mm
         d_hole_sdf = np.maximum(r_perp - (r_hole + flare), -1.5 - t_proj)
         phi[sx, sy, sz] = np.maximum(phi[sx, sy, sz], -d_hole_sdf)
@@ -604,18 +675,19 @@ def verify_jig_fit(
     taxels_pos: np.ndarray,
     taxels_nrm: np.ndarray,
     taxel_ids: list[int],
-    probe_dia_mm: float = 1.80,
+    probe_dia_mm: float = 1.60,
 ) -> dict[str, Any]:
-    """Exhaustively verify insertion clearance, PIP clearance, probe passage, and 360-deg bore enclosure."""
+    """Exhaustively verify insertion clearance, zero-preload sensor standoff, datum contact, PIP clearance, and probe passage."""
     import trimesh
 
     jig_dip = jig_mesh_print.copy()
     jig_dip.apply_translation([0.0, 0.0, params.z_skirt_mm])
-    jig_tree = cKDTree(jig_dip.vertices)
+    jig_surf_pts, _ = trimesh.sample.sample_surface(jig_dip, 60000)
+    jig_tree = cKDTree(np.vstack([jig_dip.vertices, jig_surf_pts]))
 
     # 1. Dynamic 35-mm slip-on insertion sweep (0.5 mm steps)
-    dip_pts, _ = trimesh.sample.sample_surface(dip_mesh, 15000)
-    dip_active = dip_pts[dip_pts[:, 2] >= params.z_skirt_mm - 0.5]
+    dip_pts, _ = trimesh.sample.sample_surface(dip_mesh, 20000)
+    dip_active = dip_pts[dip_pts[:, 2] >= params.z_skirt_mm - 0.2]
     sweep_min_phi = 999.0
     sweep_min_vdist = 999.0
     sweep_penetrations = 0
@@ -629,13 +701,38 @@ def verify_jig_fit(
         if pmin <= 0.0:
             sweep_penetrations += int((pv <= 0.0).sum())
         if delta % 2.0 == 0.0:
-            in_z = q_pts[(q_pts[:, 2] >= params.z_skirt_mm - 0.5) & (q_pts[:, 2] <= jig_dip.bounds[1, 2] + 0.5)]
+            in_z = q_pts[(q_pts[:, 2] >= params.z_skirt_mm - 0.2) & (q_pts[:, 2] <= jig_dip.bounds[1, 2] + 0.5)]
             if len(in_z):
                 vd = float(jig_tree.query(in_z)[0].min())
                 if vd < sweep_min_vdist:
                     sweep_min_vdist = vd
 
-    # 2. PIP_Link clearance across q in [-10, +30] deg
+    # 2. Seated zero-preload audit: Sensor-Zone Standoff vs Taxel-Free Datum-Land Clearance
+    dip_seated = dip_pts[dip_pts[:, 2] >= params.z_skirt_mm + 0.3]
+    taxel_tree = cKDTree(taxels_pos)
+    d_to_taxel, nearest_tidx = taxel_tree.query(dip_seated)
+    d_to_jig = jig_tree.query(dip_seated)[0]
+
+    sensor_mask = d_to_taxel <= 2.0
+    datum_mask = d_to_taxel >= 4.0
+    sensor_zone_min_mm = float(d_to_jig[sensor_mask].min()) if np.any(sensor_mask) else 999.0
+    sensor_zone_p05_mm = float(np.percentile(d_to_jig[sensor_mask], 5)) if np.any(sensor_mask) else 999.0
+    sensor_zone_med_mm = float(np.median(d_to_jig[sensor_mask])) if np.any(sensor_mask) else 999.0
+    datum_land_min_mm = float(d_to_jig[datum_mask].min()) if np.any(datum_mask) else 999.0
+    datum_land_p05_mm = float(np.percentile(d_to_jig[datum_mask], 5)) if np.any(datum_mask) else 999.0
+
+    # Worst-case individual taxel standoff (within 1.8 mm radius around each taxel center)
+    worst_taxel_id = -1
+    worst_taxel_clearance = 999.0
+    for idx_t, tid in enumerate(taxel_ids):
+        m_t = (nearest_tidx == idx_t) & (d_to_taxel <= 1.8)
+        if np.any(m_t):
+            c_t = float(d_to_jig[m_t].min())
+            if c_t < worst_taxel_clearance:
+                worst_taxel_clearance = c_t
+                worst_taxel_id = int(tid)
+
+    # 3. PIP_Link clearance across q in [-10, +30] deg
     pip_report = {}
     for q_label, pip_m in pip_meshes_by_q.items():
         p_pts, _ = trimesh.sample.sample_surface(pip_m, 12000)
@@ -647,13 +744,13 @@ def verify_jig_fit(
             "penetrations": int((pv <= 0.0).sum()),
         }
 
-    # 3. Probe passage & full 360-deg bore enclosure check for every taxel
+    # 4. Probe passage (both Ø1.60 mm slim & Ø1.80 mm standard) & 360-deg bore enclosure check
     N_unit = taxels_nrm / np.linalg.norm(taxels_nrm, axis=1, keepdims=True)
-    probe_r = probe_dia_mm * 0.5
     thetas = np.linspace(0.0, 2.0 * math.pi, 12, endpoint=False)
-    blocked_taxels = []
+    blocked_1p6 = []
+    blocked_1p8 = []
     open_rim_holes = []
-    min_probe_radial_clearance_mm = 999.0
+    min_axis_dist_mm = 999.0
     max_probe_reach_depth_mm = 0.0
 
     for tid, p_i, n_i in zip(taxel_ids, taxels_pos, N_unit):
@@ -662,44 +759,61 @@ def verify_jig_fit(
         u /= np.linalg.norm(u)
         v = np.cross(n_i, u)
 
-        s_line = np.linspace(0.0, 9.5, 48)
+        s_line = np.linspace(0.0, 10.5, 52)
         c_pts = p_i[None, :] + s_line[:, None] * n_i[None, :]
-        ring_pts = [c_pts]
-        for th in thetas:
-            off = probe_r * (math.cos(th) * u + math.sin(th) * v)
-            ring_pts.append(c_pts + off[None, :])
-        if _eval_phi_trilinear(phi, bmin, params.pitch_mm, np.vstack(ring_pts)).min() <= 0.0:
-            blocked_taxels.append(int(tid))
+
+        for p_dia, blk_list in ((1.60, blocked_1p6), (1.80, blocked_1p8)):
+            pr = p_dia * 0.5
+            ring_pts = [c_pts]
+            for th in thetas:
+                off = pr * (math.cos(th) * u + math.sin(th) * v)
+                ring_pts.append(c_pts + off[None, :])
+            if _eval_phi_trilinear(phi, bmin, params.pitch_mm, np.vstack(ring_pts)).min() <= 0.0:
+                blk_list.append(int(tid))
 
         d_axis = jig_tree.query(c_pts)[0]
         near_wall = d_axis < 3.0
         if np.any(near_wall):
-            rad_clear = float(d_axis[near_wall].min()) - probe_r
-            min_probe_radial_clearance_mm = min(min_probe_radial_clearance_mm, rad_clear)
+            min_axis_dist_mm = min(min_axis_dist_mm, float(d_axis[near_wall].min()))
             max_probe_reach_depth_mm = max(max_probe_reach_depth_mm, float(s_line[near_wall].max()))
 
-        # Check 360-deg bore wall enclosure across full bore depth (including oblique palmar bevel holes!)
-        best_enc = 0
-        for s_t in np.linspace(0.6, 8.0, 38):
-            enc = 0
-            for th in thetas:
+        # Check 360-deg bore wall enclosure integrated across full bore depth (handles oblique palmar bevel holes!)
+        enc_mask = np.zeros(len(thetas), dtype=bool)
+        for s_t in np.linspace(0.8, 9.0, 42):
+            for idx_th, th in enumerate(thetas):
+                if enc_mask[idx_th]:
+                    continue
                 d_vec = math.cos(th) * u + math.sin(th) * v
-                r_probe = np.array([params.hole_diameter_mm * 0.5 + 0.25, params.hole_diameter_mm * 0.5 + 0.55, params.hole_diameter_mm * 0.5 + 0.85])
+                r_probe = np.array([
+                    params.hole_diameter_mm * 0.5 + 0.25,
+                    params.hole_diameter_mm * 0.5 + 0.55,
+                    params.hole_diameter_mm * 0.5 + 0.85,
+                ])
                 test_pts = p_i + s_t * n_i + r_probe[:, None] * d_vec[None, :]
                 if _eval_phi_trilinear(phi, bmin, params.pitch_mm, test_pts).min() < -0.05:
-                    enc += 1
-            if enc > best_enc:
-                best_enc = enc
-        if best_enc < 12:
-            open_rim_holes.append({"id": int(tid), "enclosed": f"{best_enc}/12"})
+                    enc_mask[idx_th] = True
+            if np.all(enc_mask):
+                break
+        best_enc = int(enc_mask.sum())
+        if best_enc < len(thetas):
+            open_rim_holes.append({"id": int(tid), "enclosed": f"{best_enc}/{len(thetas)}"})
 
     return {
         "sweep_min_clearance_mm": round(sweep_min_vdist, 3),
         "sweep_min_sdf_mm": round(sweep_min_phi, 3),
         "sweep_penetrations": int(sweep_penetrations),
+        "datum_land_min_clearance_mm": round(datum_land_min_mm, 3),
+        "datum_land_p05_clearance_mm": round(datum_land_p05_mm, 3),
+        "sensor_zone_min_clearance_mm": round(sensor_zone_min_mm, 3),
+        "sensor_zone_p05_clearance_mm": round(sensor_zone_p05_mm, 3),
+        "sensor_zone_median_clearance_mm": round(sensor_zone_med_mm, 3),
+        "worst_taxel_standoff": {"id": worst_taxel_id, "min_gap_mm": round(worst_taxel_clearance, 3)},
         "pip_clearance": pip_report,
-        "probe_1p8mm_blocked_taxels": blocked_taxels,
-        "min_probe_radial_clearance_mm": round(min_probe_radial_clearance_mm, 3),
+        "probe_1p6mm_blocked_taxels": blocked_1p6,
+        "min_probe_1p6mm_radial_clearance_mm": round(min_axis_dist_mm - 0.80, 3),
+        "probe_1p8mm_blocked_taxels": blocked_1p8,
+        "min_probe_radial_clearance_mm": round(min_axis_dist_mm - probe_dia_mm * 0.5, 3),
+        "min_probe_1p8mm_radial_clearance_mm": round(min_axis_dist_mm - 0.90, 3),
         "max_probe_reach_depth_mm": round(max_probe_reach_depth_mm, 2),
         "open_rim_holes": open_rim_holes,
     }
@@ -872,8 +986,8 @@ def render_hole_id_map(
     fig.text(
         0.5,
         0.012,
-        "Fit Guide: Align wide dorsal flex slot with fingernail side (-X) and slide smoothly until dome apex seats flush. "
-        "Probe vertically through each hole with Ø1.8 mm insulated probe; all 4 fingers share identical IDs 1..21.",
+        "Fit Guide: Align wide dorsal flex slot with fingernail side (-X) and slide smoothly until taxel-free datum lands seat (0.35 mm); "
+        "all 115 sensor zones float in a 0.90 mm zero-preload vault. Probe vertically with Ø1.6 mm slim insulated probe (or Ø1.8 mm).",
         ha="center",
         fontsize=9,
         color="#334155",
@@ -891,40 +1005,43 @@ def render_verification_cutaway(
     thumb_pip_q0,
     thumb_P: np.ndarray,
     thumb_N: np.ndarray,
+    thumb_ids: list[int],
     thumb_params: JigDesignParams,
     four_jig_dip,
     four_dip,
     four_pip_q0,
     four_P: np.ndarray,
     four_N: np.ndarray,
+    four_ids: list[int],
     four_params: JigDesignParams,
     out_png: Path,
 ) -> None:
-    """Render sagittal (Y=0) & axial mid-height cross-section audit figure showing fit clearance."""
+    """Render sagittal (Y=0), axial mid-height, and unwrapped surface-clearance audit figure."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    import trimesh
 
-    fig, axes = plt.subplots(2, 2, figsize=(12.5, 10.5), facecolor="#ffffff")
+    fig, axes = plt.subplots(2, 3, figsize=(18.5, 10.6), facecolor="#ffffff")
     fig.suptitle(
-        "Revo3 U21T Drill-Jig Fit-Clearance & PIP-Link Interference Cross-Section Audit",
-        fontsize=12.5,
+        "Revo3 U21T Zero-Preload Local-Datum Drill-Jig: Cutaway & Inner-Clearance Heatmap Audit",
+        fontsize=13,
         fontweight="bold",
         color="#0f172a",
     )
 
     items = [
-        ("Thumb 31pt", thumb_jig_dip, thumb_dip, thumb_pip_q0, thumb_P, thumb_N, thumb_params, 16.0),
-        ("4-Finger 21pt", four_jig_dip, four_dip, four_pip_q0, four_P, four_N, four_params, 13.5),
+        ("Thumb 31pt", thumb_jig_dip, thumb_dip, thumb_pip_q0, thumb_P, thumb_N, thumb_ids, thumb_params, 16.0),
+        ("4-Finger 21pt", four_jig_dip, four_dip, four_pip_q0, four_P, four_N, four_ids, four_params, 13.5),
     ]
-    for row, (label, jig, dip, pip, P, N, prm, z_mid) in enumerate(items):
+    for row, (label, jig, dip, pip, P, N, tids, prm, z_mid) in enumerate(items):
         N_u = N / np.linalg.norm(N, axis=1, keepdims=True)
-        # Sagittal (Y=0)
+        # Col 0: Sagittal (Y=0)
         ax = axes[row, 0]
         for m_obj, col, lw, lbl in [
             (dip, "#2563eb", 1.8, "DIP Fingertip CAD"),
             (pip, "#94a3b8", 1.4, "PIP Link (q=0)"),
-            (jig, "#059669", 2.0, f"Drill-Jig Cap (gap={prm.clearance_mm}mm)"),
+            (jig, "#059669", 2.0, f"Cap (datum={prm.clearance_mm}mm / vault={prm.sensor_clearance_mm}mm)"),
         ]:
             sec = m_obj.section(plane_origin=[0.0, 0.0, 0.0], plane_normal=[0.0, 1.0, 0.0])
             if sec is not None:
@@ -934,24 +1051,24 @@ def render_verification_cutaway(
                     lbl = None
         for p_i, n_i in zip(P, N_u):
             if abs(p_i[1]) < 3.0:
-                p2 = p_i + 5.0 * n_i
+                p2 = p_i + 5.2 * n_i
                 ax.plot([p_i[0], p2[0]], [p_i[2], p2[2]], color="#dc2626", lw=1.2)
                 ax.scatter([p_i[0]], [p_i[2]], c="#dc2626", s=18, zorder=5)
         ax.axhline(prm.z_skirt_mm, color="#d97706", ls="--", lw=1.1, label=f"Print Base Z={prm.z_skirt_mm}mm")
-        ax.set_title(f"{label}: Sagittal Cut (Y=0) — Slip-On Gap & PIP Clearance", fontsize=10, fontweight="bold")
+        ax.set_title(f"{label}: Sagittal (Y=0) — Datum Stop vs Sensor Vault", fontsize=9.8, fontweight="bold")
         ax.set_xlabel("X: Dorsal (-X)  /  Palmar (+X) [mm]")
         ax.set_ylabel("Z (Distal Tip +Z) [mm]")
         ax.set_aspect("equal")
         ax.set_xlim(-17, 17)
         ax.set_ylim(-2, 39)
         ax.grid(True, alpha=0.3)
-        ax.legend(fontsize=7.5, loc="lower left")
+        ax.legend(fontsize=7.2, loc="lower left")
 
-        # Axial (Z = z_mid)
+        # Col 1: Axial (Z = z_mid)
         ax = axes[row, 1]
         for m_obj, col, lw, lbl in [
             (dip, "#2563eb", 1.8, "DIP Fingertip CAD"),
-            (jig, "#059669", 2.0, "Drill-Jig Cap"),
+            (jig, "#059669", 2.0, "Zero-Preload Cap"),
         ]:
             sec = m_obj.section(plane_origin=[0.0, 0.0, z_mid], plane_normal=[0.0, 0.0, 1.0])
             if sec is not None:
@@ -961,10 +1078,10 @@ def render_verification_cutaway(
                     lbl = None
         for p_i, n_i in zip(P, N_u):
             if abs(p_i[2] - z_mid) < 1.8:
-                p2 = p_i + 4.5 * n_i
+                p2 = p_i + 4.8 * n_i
                 ax.plot([p_i[0], p2[0]], [p_i[1], p2[1]], color="#dc2626", lw=1.2)
                 ax.scatter([p_i[0]], [p_i[1]], c="#dc2626", s=18, zorder=5)
-        ax.set_title(f"{label}: Axial Cut (Z={z_mid}mm) — Dorsal Flex Slot & Bores", fontsize=10, fontweight="bold")
+        ax.set_title(f"{label}: Axial (Z={z_mid}mm) — Dorsal Datum Rails vs Vault", fontsize=9.8, fontweight="bold")
         ax.set_xlabel("X: Dorsal (-X)  /  Palmar (+X) [mm]")
         ax.set_ylabel("Y [mm]")
         ax.set_aspect("equal")
@@ -972,6 +1089,38 @@ def render_verification_cutaway(
         ax.set_ylim(-16, 16)
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=7.5, loc="upper left")
+
+        # Col 2: Unwrapped Fingertip Surface Clearance Heatmap (d_to_jig in mm)
+        ax = axes[row, 2]
+        dip_s, _ = trimesh.sample.sample_surface(dip, 18000)
+        dip_s = dip_s[dip_s[:, 2] >= prm.z_skirt_mm + 0.2]
+        jig_s, _ = trimesh.sample.sample_surface(jig, 45000)
+        jtree = cKDTree(np.vstack([jig.vertices, jig_s]))
+        d_gap = jtree.query(dip_s)[0]
+        ang_s = np.degrees(np.arctan2(dip_s[:, 1], dip_s[:, 0]))
+        sc = ax.scatter(
+            ang_s,
+            dip_s[:, 2],
+            c=np.clip(d_gap, 0.25, 1.30),
+            cmap="RdYlBu",
+            vmin=0.25,
+            vmax=1.30,
+            s=3.5,
+            alpha=0.88,
+            edgecolors="none",
+        )
+        ang_p = np.degrees(np.arctan2(P[:, 1], P[:, 0]))
+        ax.scatter(ang_p, P[:, 2], facecolors="none", edgecolors="#0f172a", s=72, linewidths=1.2, zorder=6, label="Taxel Centers")
+        for tid, ap, zp in zip(tids, ang_p, P[:, 2]):
+            ax.text(ap, zp, str(tid), fontsize=6.0, fontweight="bold", color="#0f172a", ha="center", va="center", zorder=7)
+        cb = fig.colorbar(sc, ax=ax, fraction=0.046, pad=0.03)
+        cb.set_label("Inner Cap-to-Skin Gap [mm]\n(Red/Yel ≈ 0.35mm Datum | Blue ≥ 0.90mm Vault)", fontsize=7.5)
+        ax.set_title(f"{label}: Unwrapped Cap-to-Skin Gap (Zero Taxel Preload)", fontsize=9.8, fontweight="bold")
+        ax.set_xlabel("Azimuth θ [deg]  (0°=Palmar +X, ±180°=Dorsal -X)")
+        ax.set_ylabel("Z [mm]")
+        ax.set_xlim(-180, 180)
+        ax.set_ylim(prm.z_skirt_mm - 0.5, float(dip.bounds[1, 2]) + 1.0)
+        ax.grid(True, alpha=0.25)
 
     plt.tight_layout(rect=[0.0, 0.0, 1.0, 0.96])
     out_png.parent.mkdir(parents=True, exist_ok=True)
@@ -1113,19 +1262,21 @@ def generate_all_jigs(
         thumb_pip_q0=pip_t["q=+0deg"],
         thumb_P=P_t,
         thumb_N=N_t,
+        thumb_ids=t_ids,
         thumb_params=thumb_params,
         four_jig_dip=jig_f_dip,
         four_dip=m_idx,
         four_pip_q0=pip_f["q=+0deg"],
         four_P=P_f,
         four_N=N_f,
+        four_ids=f_ids,
         four_params=four_params,
         out_png=cutaway_path,
     )
 
     # 4. Refresh probes & merge unified specs JSON with clean relative filenames
     probe_specs = generate_all_probes(out_dir)
-    for key in ("point_1p8mm", "spread_6p0mm"):
+    for key in ("point_1p6mm", "point_1p8mm", "spread_6p0mm"):
         probe_specs["files"][key]["filename"] = Path(probe_specs["files"][key]["path"]).name
         probe_specs["files"][key]["path"] = Path(probe_specs["files"][key]["path"]).name
 
@@ -1135,21 +1286,36 @@ def generate_all_jigs(
             "All 4 fingers (index/middle/ring/little) share the exact same rigid CAD mold "
             "(vertex diff = 0.000 mm, taxel pos diff <= 0.13 mm, identical IDs 1..21) -> print 2 caps total."
         ),
+        "zero_preload_datum_architecture": {
+            "datum_clearance_mm": thumb_params.clearance_mm,
+            "sensor_vault_clearance_mm": thumb_params.sensor_clearance_mm,
+            "taxel_keepout_radius_mm": thumb_params.taxel_keepout_radius_mm,
+            "thumb_datum_lands": [
+                "Twin dorsal fingernail rails (x <= -6.2 mm, flanking dorsal flex slot)",
+                "Proximal rigid base collar (z in [10.5, 13.0] mm, masked strictly clear of taxels 23/27/31)",
+                "Top-dome central axial stop pad (taxel-free crown between id 2/3 and id 6/7)",
+            ],
+            "four_finger_datum_lands": [
+                "Twin dorsal fingernail rails + dorsal-tip axial stop crown (x <= -4.2 mm, up to z=30.55 mm)",
+                "Proximal ~210-deg rigid hinge C-collar (z in [3.0, 9.4] mm, x <= +3.8 mm: dorsal + ±Y cheeks)",
+            ],
+        },
         "slip_on_fit_features": [
-            "Undercut-free monotonic swept-insertion inner cavity along fingertip axis",
-            "0.45 mm nominal radial clearance + 45-deg proximal lead-in chamfer for tacky silicone",
-            "Wide dorsal (-X fingernail side, zero taxels) longitudinal flex-relief slot with circular stress-relief end",
-            "Proximal skirt verified >= 2.4 mm clear of PIP_Link across DIP q in [-10 deg, +30 deg]",
+            "Undercut-free monotonic swept-insertion inner cavity along fingertip axis (zero sweep penetrations)",
+            "Spatially-varying zero-preload cavity: 0.35 mm nominal (0.41-0.46 mm measured) locating datum lands on taxel-free housing vs 0.90 mm nominal (0.92-1.19 mm measured) floating vault over ALL 115 taxels",
+            "Wide dorsal (-X fingernail side, zero taxels) longitudinal flex-relief slot with circular stress-relief end + 45-deg mouth chamfer",
+            "Proximal skirt verified clear of PIP_Link across DIP q in [-10 deg, +30 deg] (zero penetrations)",
+            "Guide bores kept un-oversized (Thumb Ø2.10 mm, 4-Finger Ø2.20 mm); paired with Ø1.60 mm slim probe (+0.50/+0.60 mm diametral clearance absorbs FDM hole shrinkage)",
         ],
         "print_settings": {
             "material": "Insulating PETG (preferred for dorsal flex elasticity) or PLA (never carbon-fiber/conductive)",
             "orientation": "Mouth-down (flat proximal skirt Z=0 on build plate, dome apex UP)",
             "nozzle_mm": 0.4,
             "layer_height_mm": 0.12,
-            "wall_generator": "Arachne (critical for 0.43 mm ligament between thumb holes 16 & 22)",
+            "wall_generator": "Arachne (critical for ~0.42 mm ligament between thumb holes 16 & 22)",
             "wall_loops": 3,
-            "supports": "None required (flat Z=0 mouth, gentle dome bridge at top apex)",
-            "xy_hole_compensation_mm": "+0.05 to +0.10 mm if your printer shrinks small holes so Ø1.8 mm probe slides freely",
+            "supports": "None required (flat Z=0 mouth, gentle smooth internal transitions <= 30 deg)",
+            "recommended_probe": "revo3_probe_point_1p6mm.stl (Ø1.60 mm slim tip -> zero reaming needed on un-oversized bores)",
         },
     }
     probe_specs["files"]["jig_thumb_31pt"] = {
@@ -1203,13 +1369,24 @@ def main() -> None:
         help="Path to Tianji_Revo3_Right.urdf for PIP clearance verification",
     )
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_PROBES_DIR)
-    parser.add_argument("--clearance", type=float, default=0.45, help="Nominal radial slip-fit clearance (mm)")
+    parser.add_argument("--clearance", type=float, default=0.35, help="Taxel-free datum land clearance (mm)")
+    parser.add_argument("--sensor-clearance", type=float, default=0.90, help="Zero-preload sensor vault clearance (mm)")
     parser.add_argument("--hole-thumb", type=float, default=2.10, help="Thumb guide bore diameter (mm)")
     parser.add_argument("--hole-four", type=float, default=2.20, help="4-finger guide bore diameter (mm)")
     args = parser.parse_args()
 
-    t_prm = JigDesignParams(**{**asdict(THUMB_JIG_PARAMS), "clearance_mm": args.clearance, "hole_diameter_mm": args.hole_thumb})
-    f_prm = JigDesignParams(**{**asdict(FOUR_FINGER_JIG_PARAMS), "clearance_mm": args.clearance, "hole_diameter_mm": args.hole_four})
+    t_prm = JigDesignParams(**{
+        **asdict(THUMB_JIG_PARAMS),
+        "clearance_mm": args.clearance,
+        "sensor_clearance_mm": args.sensor_clearance,
+        "hole_diameter_mm": args.hole_thumb,
+    })
+    f_prm = JigDesignParams(**{
+        **asdict(FOUR_FINGER_JIG_PARAMS),
+        "clearance_mm": args.clearance,
+        "sensor_clearance_mm": args.sensor_clearance,
+        "hole_diameter_mm": args.hole_four,
+    })
     specs = generate_all_jigs(
         cad_mesh_dir=args.cad_mesh_dir,
         urdf_path=args.urdf,

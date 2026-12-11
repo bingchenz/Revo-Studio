@@ -1249,6 +1249,7 @@ def create_app(
     @app.get("/api/probes/{probe_name}")
     def api_download_probe(probe_name: str):
         mapping = {
+            "point_1p6mm": probe_out_dir / "revo3_probe_point_1p6mm.stl",
             "point_1p8mm": probe_out_dir / "revo3_probe_point_1p8mm.stl",
             "spread_6p0mm": probe_out_dir / "revo3_probe_spread_6p0mm.stl",
             "jig_thumb": probe_out_dir / "revo3_jig_thumb_31pt.stl",
