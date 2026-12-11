@@ -1204,14 +1204,17 @@
       }
     }
 
-    // Single-operator hands-free Auto-Latch state machine (strictly hardware-only & collision-blocked!)
+    const freeMode = Boolean($("chk-calib-free-capture") && $("chk-calib-free-capture").checked);
+    const blockConflict = Boolean(conflictOwner && !freeMode);
+
+    // Single-operator hands-free Auto-Latch state machine (hardware-only; conflict blocked only in strict mode)
     const now = performance.now();
     let holdProgress = 0;
     if (!autoLatch.armed && top1.val < relTh) {
       autoLatch.armed = true;
       autoLatch.holdStartMs = 0;
     }
-    if (isHw && autoOn && !autoLatch.busy && !conflictOwner) {
+    if (isHw && autoOn && !autoLatch.busy && !blockConflict) {
       if (autoLatch.armed && top1.val >= th) {
         if (!autoLatch.holdStartMs) autoLatch.holdStartMs = now;
         const elapsed = now - autoLatch.holdStartMs;
@@ -1244,7 +1247,9 @@
       btnHw.style.display = isHw ? "none" : "";
       btnBs.style.display = (isHw && (!baseOk || negDrift)) ? "" : "none";
       btnBs.textContent = negDrift ? "重采空载基线" : "一键采空载基线";
-      btnCp.style.display = (isHw && !autoOn && top1.val >= th && !conflictOwner) ? "" : "none";
+      const showCaptureBtn = isHw && !blockConflict && (freeMode || (!autoOn && top1.val >= th));
+      btnCp.style.display = showCaptureBtn ? "" : "none";
+      btnCp.textContent = top1.val >= th ? "录入当前孔 (空格)" : "录无响应/当前值 (空格)";
       if (btnSk) btnSk.style.display = isHw ? "" : "none";
 
       let cls = "state-idle";
@@ -1261,36 +1266,40 @@
         sEl.textContent = `当前读数 ${top1.val.toFixed(0)} ΔADC（松手彻底脱离后自动准备下一孔，防止重复误录）`;
         pEl.style.width = "100%";
         pEl.style.background = "#38bdf8";
-      } else if (conflictOwner) {
+      } else if (blockConflict) {
         cls = "state-danger";
         tEl.textContent = `🚫 通道冲突！当前触发的是 SDK#${top1.ch}（已被【孔 #${conflictOwner}】占领），目标应按【孔 #${ptId}】`;
-        sEl.textContent = `已自动拦截防误录！请改按物理孔 #${ptId}；若需重采孔 #${conflictOwner}，请先点击下方点阵里的 #${conflictOwner}。`;
+        sEl.textContent = `严格模式已拦截防误录！请改按物理孔 #${ptId}；或勾选左侧「自由全采」保留完整重叠矩阵。`;
         pEl.style.width = "100%";
         pEl.style.background = "#ef4444";
       } else if (justCaptured && top1.val < th) {
         cls = "state-ok";
         tEl.textContent = `${autoLatch.lastCaptureMsg} → 请按下一孔【${FINGER_CN[finger]} · 孔 #${ptId}】`;
-        sEl.textContent = `空载已复归 (${top1.val.toFixed(0)} ΔADC) · ${autoOn ? "自动锁存就绪：下压稳住 0.35s 自动录入" : "压过阈值变绿后按空格键录入"}`;
+        sEl.textContent = `空载已复归 (${top1.val.toFixed(0)} ΔADC) · ${autoOn ? "自动锁存就绪：下压稳住 0.35s 自动录入" : "压过阈值按空格录入；若该孔无响应直接按空格录 0"}`;
         pEl.style.width = "0%";
       } else if (top1.val >= th) {
-        const chNote = top1.ch === ptId
-          ? `命中 SDK#${top1.ch}（与孔号一致）`
-          : `命中未占用新通道 SDK#${top1.ch}（双射标定允许跨号，请确认探针正按在物理孔 #${ptId}）`;
+        const chNote = conflictOwner
+          ? `⚠️ 通道重叠：SDK#${top1.ch} 已在孔 #${conflictOwner} 出现过（自由全采保留真实串扰/错位数据）`
+          : (top1.ch === ptId
+            ? `命中 SDK#${top1.ch}（与孔号一致）`
+            : `命中未占用新通道 SDK#${top1.ch}（双射标定允许跨号）`);
         if (autoOn) {
-          cls = "state-holding";
-          const quality = sepRatio >= 1.5 ? `单点干净 (${sepRatio.toFixed(1)}×)` : `串扰偏高 (${sepRatio.toFixed(1)}×，请摆正垂直孔轴)`;
+          cls = conflictOwner ? "state-warn" : "state-holding";
+          const quality = sepRatio >= 1.5 ? `单点干净 (${sepRatio.toFixed(1)}×)` : `多点共压 (${sepRatio.toFixed(1)}×)`;
           tEl.textContent = `⏳ 检测到按压【${FINGER_CN[finger]} · 孔 #${ptId}】— 稳住别晃 (${Math.round(holdProgress)}%)`;
-          sEl.textContent = `${chNote} = ${top1.val.toFixed(0)} ΔADC · ${quality} · 满 0.35s 自动录入`;
+          sEl.textContent = `${chNote} · 峰值 ${top1.val.toFixed(0)} ΔADC · ${quality} · 满 0.35s 自动录入`;
           pEl.style.width = `${holdProgress.toFixed(0)}%`;
-          pEl.style.background = sepRatio >= 1.5 ? "#10b981" : "#f59e0b";
+          pEl.style.background = conflictOwner ? "#f59e0b" : (sepRatio >= 1.5 ? "#10b981" : "#f59e0b");
         } else {
-          cls = sepRatio >= 1.5 ? "state-ready" : "state-warn";
-          tEl.textContent = sepRatio >= 1.5
-            ? `🟢 接触稳定！请现在按【空格键】录入【${FINGER_CN[finger]} · 孔 #${ptId}】`
-            : `🟡 接触过阈值但串扰偏高 (${sepRatio.toFixed(1)}×) — 调垂直后按【空格键】录入孔 #${ptId}`;
-          sEl.textContent = `${chNote} = ${top1.val.toFixed(0)} ΔADC · 录入后松开探针即可自动跳下一孔`;
+          cls = (!conflictOwner && sepRatio >= 1.5) ? "state-ready" : "state-warn";
+          tEl.textContent = conflictOwner
+            ? `🟠 通道重叠 (SDK#${top1.ch} 同孔#${conflictOwner}) — 自由全采可直接按【空格键】原样记录孔 #${ptId}`
+            : (sepRatio >= 1.5
+              ? `🟢 接触稳定！请现在按【空格键】录入【${FINGER_CN[finger]} · 孔 #${ptId}】`
+              : `🟡 接触过阈值但多点共压 (${sepRatio.toFixed(1)}×) — 可直接按【空格键】录入孔 #${ptId}`);
+          sEl.textContent = `${chNote} · 峰值 ${top1.val.toFixed(0)} ΔADC · 录入后松开探针自动跳下一孔`;
           pEl.style.width = "100%";
-          pEl.style.background = sepRatio >= 1.5 ? "#10b981" : "#f59e0b";
+          pEl.style.background = (!conflictOwner && sepRatio >= 1.5) ? "#10b981" : "#f59e0b";
         }
       } else if (!baseOk) {
         cls = "state-warn";
@@ -1301,8 +1310,8 @@
       } else {
         cls = negDrift ? "state-warn" : "state-idle";
         tEl.textContent = `👉 准备就绪：请用 Ø1.6mm 探针垂直轻压【${FINGER_CN[finger]} · 孔 #${ptId}】`;
-        const driftHint = negDrift ? ` · ⚠️ SDK#${minCh} 呈负基线 (${Math.round(minVal)})，松手后建议点右侧「重采空载基线」` : "";
-        sEl.textContent = `空载平稳 (${top1.val.toFixed(0)} / 阈值 ${th} ΔADC · 黄标=孔#${ptId}同号位)${driftHint}`;
+        const driftHint = negDrift ? ` · ⚠️ SDK#${minCh} 负基线 (${Math.round(minVal)})，建议重采基线` : "";
+        sEl.textContent = `空载平稳 (${top1.val.toFixed(0)} / 阈值 ${th} ΔADC) · 若压到底仍无响应，直接按【空格】或右侧按钮记录 0 并跳下一孔${driftHint}`;
         pEl.style.width = `${Math.min(100, (top1.val / th) * 100).toFixed(0)}%`;
         pEl.style.background = "#38bdf8";
       }
@@ -2314,7 +2323,9 @@
   async function captureLiveCalibPoint(fromAutoLatch = false) {
     const finger = $("calib-finger").value;
     const ptId = Number($("calib-point-id").value) || 1;
-    if (!fromAutoLatch && LAST_LIVE_FRAME) {
+    const freeMode = Boolean($("chk-calib-free-capture") && $("chk-calib-free-capture").checked);
+    let curPeakVal = 0;
+    if (LAST_LIVE_FRAME) {
       const fIdx = FINGERS.indexOf(finger);
       const vec = LAST_LIVE_FRAME.touch_delta_sdk_115 || LAST_LIVE_FRAME.touch_delta_115;
       if (fIdx >= 0 && vec) {
@@ -2324,20 +2335,25 @@
           const v = Number(vec[i]) || 0;
           if (v > bestVal) { bestVal = v; bestCh = i - s0 + 1; }
         }
-        const claimedBy = getClaimedSdkMap(finger, ptId);
-        if (claimedBy[bestCh]) {
-          const ok = window.confirm(
-            `通道冲突提醒：当前峰值是 SDK#${bestCh}，它已被【孔 #${claimedBy[bestCh]}】占领！\n` +
-            `确定仍要把它录入到【孔 #${ptId}】吗？（按“取消”可防误录）`
-          );
-          if (!ok) return;
+        curPeakVal = Math.max(0, bestVal);
+        if (!fromAutoLatch && !freeMode && curPeakVal >= 30) {
+          const claimedBy = getClaimedSdkMap(finger, ptId);
+          if (claimedBy[bestCh]) {
+            const ok = window.confirm(
+              `通道冲突提醒：当前峰值是 SDK#${bestCh}，它已被【孔 #${claimedBy[bestCh]}】占领！\n` +
+              `确定仍要把它录入到【孔 #${ptId}】吗？（按“取消”可防误录）`
+            );
+            if (!ok) return;
+          }
         }
       }
     }
+    // Use short window (3 frames ≈ 0.2s) when logging a zero/unresponsive hole so previous hole's peak never leaks in
+    const winFrames = curPeakVal < 30 ? 3 : 8;
     const res = await fetch("/api/calibration/live/capture_point", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ finger, official_sensor_id: ptId, window_frames: 20 }),
+      body: JSON.stringify({ finger, official_sensor_id: ptId, window_frames: winFrames }),
     });
     const d = await res.json();
     const st = $("calib-live-status");
@@ -2349,9 +2365,10 @@
     playBeep(fromAutoLatch ? 1046 : 880, 85);
     autoLatch.armed = false;
     autoLatch.lastCaptureMs = performance.now();
-    autoLatch.lastCaptureMsg = `✅ 已录入【${FINGER_CN[finger]} · 孔 #${d.official_sensor_id}】（命中 SDK#${d.peak_channel_1based}，峰值 ${d.peak_max}）`;
-    st.style.color = "#10b981";
-    st.textContent = `${FINGER_CN[finger]} #${d.official_sensor_id} 已捕获${fromAutoLatch ? " [自动锁存]" : ""}（峰值 ${d.peak_max} @SDK#${d.peak_channel_1based}）· 进度 ${d.captured_count}/${d.total_taxels}`;
+    const peakNote = d.peak_max < 15 ? `无响应 (${d.peak_max} ΔADC)` : `命中 SDK#${d.peak_channel_1based}，峰值 ${d.peak_max}`;
+    autoLatch.lastCaptureMsg = `✅ 已录入【${FINGER_CN[finger]} · 孔 #${d.official_sensor_id}】（${peakNote}）`;
+    st.style.color = d.peak_max < 15 ? "#f59e0b" : "#10b981";
+    st.textContent = `${FINGER_CN[finger]} #${d.official_sensor_id} 已捕获${fromAutoLatch ? " [自动锁存]" : ""}（${peakNote}）· 进度 ${d.captured_count}/${d.total_taxels}`;
 
     const capSet = new Set(d.captured_ids || []);
     let nextId = null;
