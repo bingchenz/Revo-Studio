@@ -59,81 +59,81 @@
     "jig_thumb_31pt": {
       "filename": "revo3_jig_thumb_31pt.stl",
       "path": "revo3_jig_thumb_31pt.stl",
-      "triangles": 183008,
-      "volume_mm3": 3099.12,
+      "triangles": 191880,
+      "volume_mm3": 3335.0,
       "bbox_mm": [
-        28.78,
-        25.37,
-        26.78
+        25.57,
+        29.18,
+        28.32
       ],
-      "size_mb": 8.73,
+      "size_mb": 9.15,
       "build": {
         "params": {
           "name": "thumb_31pt",
           "clearance_mm": 0.35,
           "sensor_clearance_mm": 0.9,
           "wall_mm": 1.8,
-          "z_skirt_mm": 10.5,
+          "z_skirt_mm": 9.5,
           "hole_diameter_mm": 2.1,
           "countersink_mm": 0.15,
           "slot_width_mm": 5.0,
-          "slot_center_y_mm": -0.6,
+          "slot_center_y_mm": 0.0,
           "slot_top_below_tip_mm": 7.5,
           "mouth_chamfer_mm": 0.9,
           "taxel_keepout_radius_mm": 2.8,
           "datum_safe_radius_mm": 3.9,
           "pitch_mm": 0.25
         },
-        "elapsed_s": 1.97,
-        "vertices": 91443,
-        "triangles": 183008,
+        "elapsed_s": 2.2,
+        "vertices": 95880,
+        "triangles": 191880,
         "is_watertight": true,
         "is_winding_consistent": true,
         "is_volume": true,
         "components": 1,
-        "volume_mm3": 3099.12,
+        "volume_mm3": 3335.0,
         "bbox_mm": [
-          28.78,
-          25.37,
-          26.78
+          25.57,
+          29.18,
+          28.32
         ]
       },
       "verification": {
-        "sweep_min_clearance_mm": 0.465,
-        "sweep_min_sdf_mm": 0.578,
+        "sweep_min_clearance_mm": 0.411,
+        "sweep_min_sdf_mm": 0.533,
         "sweep_penetrations": 0,
-        "datum_land_min_clearance_mm": 0.465,
-        "datum_land_p05_clearance_mm": 0.536,
-        "sensor_zone_min_clearance_mm": 0.979,
-        "sensor_zone_p05_clearance_mm": 1.082,
-        "sensor_zone_median_clearance_mm": 1.192,
+        "datum_land_min_clearance_mm": 0.411,
+        "datum_land_p05_clearance_mm": 0.526,
+        "sensor_zone_min_clearance_mm": 0.978,
+        "sensor_zone_p05_clearance_mm": 1.068,
+        "sensor_zone_median_clearance_mm": 1.177,
         "worst_taxel_standoff": {
-          "id": 29,
-          "min_gap_mm": 1.01
+          "id": 18,
+          "min_gap_mm": 0.98
         },
         "pip_clearance": {
           "q=-10deg": {
-            "min_dist_mm": 2.81,
+            "min_dist_mm": 1.83,
             "penetrations": 0
           },
           "q=+0deg": {
-            "min_dist_mm": 2.95,
+            "min_dist_mm": 1.95,
             "penetrations": 0
           },
           "q=+15deg": {
-            "min_dist_mm": 3.03,
+            "min_dist_mm": 2.04,
             "penetrations": 0
           },
           "q=+30deg": {
-            "min_dist_mm": 3.04,
+            "min_dist_mm": 2.02,
             "penetrations": 0
           }
         },
         "probe_1p6mm_blocked_taxels": [],
-        "min_probe_1p6mm_radial_clearance_mm": 0.229,
+        "min_probe_1p6mm_radial_clearance_mm": 0.226,
         "probe_1p8mm_blocked_taxels": [],
-        "min_probe_radial_clearance_mm": 0.229,
-        "min_probe_1p8mm_radial_clearance_mm": 0.129,
+        "min_probe_radial_clearance_mm": 0.226,
+        "min_probe_1p8mm_radial_clearance_mm": 0.126,
         "max_probe_reach_depth_mm": 5.56,
         "open_rim_holes": []
       }
@@ -166,7 +166,7 @@
           "datum_safe_radius_mm": 3.9,
           "pitch_mm": 0.25
         },
-        "elapsed_s": 1.57,
+        "elapsed_s": 1.9,
         "vertices": 97990,
         "triangles": 196060,
         "is_watertight": true,
@@ -181,41 +181,41 @@
         ]
       },
       "verification": {
-        "sweep_min_clearance_mm": 0.394,
-        "sweep_min_sdf_mm": 0.494,
+        "sweep_min_clearance_mm": 0.392,
+        "sweep_min_sdf_mm": 0.5,
         "sweep_penetrations": 0,
-        "datum_land_min_clearance_mm": 0.394,
-        "datum_land_p05_clearance_mm": 0.505,
-        "sensor_zone_min_clearance_mm": 0.924,
-        "sensor_zone_p05_clearance_mm": 1.003,
-        "sensor_zone_median_clearance_mm": 1.133,
+        "datum_land_min_clearance_mm": 0.395,
+        "datum_land_p05_clearance_mm": 0.507,
+        "sensor_zone_min_clearance_mm": 0.918,
+        "sensor_zone_p05_clearance_mm": 1.007,
+        "sensor_zone_median_clearance_mm": 1.132,
         "worst_taxel_standoff": {
           "id": 21,
-          "min_gap_mm": 0.924
+          "min_gap_mm": 0.925
         },
         "pip_clearance": {
           "q=-10deg": {
-            "min_dist_mm": 2.09,
+            "min_dist_mm": 2.1,
             "penetrations": 0
           },
           "q=+0deg": {
-            "min_dist_mm": 2.49,
+            "min_dist_mm": 2.5,
             "penetrations": 0
           },
           "q=+15deg": {
-            "min_dist_mm": 2.53,
+            "min_dist_mm": 2.57,
             "penetrations": 0
           },
           "q=+30deg": {
-            "min_dist_mm": 2.48,
+            "min_dist_mm": 2.47,
             "penetrations": 0
           }
         },
         "probe_1p6mm_blocked_taxels": [],
-        "min_probe_1p6mm_radial_clearance_mm": 0.278,
+        "min_probe_1p6mm_radial_clearance_mm": 0.28,
         "probe_1p8mm_blocked_taxels": [],
-        "min_probe_radial_clearance_mm": 0.278,
-        "min_probe_1p8mm_radial_clearance_mm": 0.178,
+        "min_probe_radial_clearance_mm": 0.28,
+        "min_probe_1p8mm_radial_clearance_mm": 0.18,
         "max_probe_reach_depth_mm": 9.26,
         "open_rim_holes": []
       }
@@ -236,9 +236,8 @@
       "sensor_vault_clearance_mm": 0.9,
       "taxel_keepout_radius_mm": 2.8,
       "thumb_datum_lands": [
-        "Twin dorsal fingernail rails (x <= -6.2 mm, flanking dorsal flex slot)",
-        "Proximal rigid base collar (z in [10.5, 13.0] mm, masked strictly clear of taxels 23/27/31)",
-        "Top-dome central axial stop pad (taxel-free crown between id 2/3 and id 6/7)"
+        "Twin dorsal fingernail rails + dorsal-tip axial stop crown (x <= -4.6 mm, up to z=34.94 mm, zero fingernail holes)",
+        "Proximal ~210-deg rigid base C-collar (z in [9.5, 13.6] mm, x <= +4.5 mm, completely below lowest taxel Z=14.96 mm)"
       ],
       "four_finger_datum_lands": [
         "Twin dorsal fingernail rails + dorsal-tip axial stop crown (x <= -4.2 mm, up to z=30.55 mm)",

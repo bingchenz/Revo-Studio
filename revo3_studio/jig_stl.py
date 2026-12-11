@@ -70,11 +70,11 @@ THUMB_JIG_PARAMS = JigDesignParams(
     clearance_mm=0.35,
     sensor_clearance_mm=0.90,
     wall_mm=1.80,
-    z_skirt_mm=10.5,
+    z_skirt_mm=9.5,
     hole_diameter_mm=2.10,
     countersink_mm=0.15,
     slot_width_mm=5.0,
-    slot_center_y_mm=-0.6,
+    slot_center_y_mm=0.0,
     slot_top_below_tip_mm=7.5,
     mouth_chamfer_mm=0.9,
     taxel_keepout_radius_mm=2.80,
@@ -524,13 +524,12 @@ def _compute_local_clearance_field(
     s_safe = np.clip((d_taxel - params.taxel_keepout_radius_mm) / span, 0.0, 1.0)
 
     if params.name == "thumb_31pt":
-        # 1) Twin dorsal fingernail rails flanking the dorsal flex slot (x <= -6.2 mm)
-        m_dorsal = np.clip((-6.2 - Xf) / 1.5, 0.0, 1.0)
-        # 2) Proximal rigid base collar (z <= 13.0 mm; masked by s_safe away from id 27/31/23)
-        m_collar = np.clip((13.0 - Zf) / 1.2, 0.0, 1.0)
-        # 3) Top-dome central axial stop pad (taxel-free crown between id 2/3 and id 6/7)
-        m_top_stop = np.clip((Zf - 32.2) / 1.2, 0.0, 1.0)
-        m_region = np.maximum(np.maximum(m_dorsal, m_collar), m_top_stop)
+        # 1) Twin dorsal fingernail rails + dorsal-tip axial stop crown (x <= -4.6 mm, up to z=34.94 mm)
+        #    Connected continuously to the dorsal wall -> zero isolated ceiling stalactite!
+        m_dorsal = np.clip((-4.6 - Xf) / 1.5, 0.0, 1.0)
+        # 2) Proximal ~210-deg rigid base C-collar (z <= 13.6 mm, x <= +4.5 mm, below lowest taxel Z=14.96 mm)
+        m_collar = np.clip((13.6 - Zf) / 1.4, 0.0, 1.0) * np.clip((4.5 - Xf) / 1.8, 0.0, 1.0)
+        m_region = np.maximum(m_dorsal, m_collar)
     else:
         # 4-Finger universal:
         # 1) Dorsal fingernail backing rails + dorsal-tip axial stop crown (x <= -4.2 mm, up to z=30.55)
@@ -943,11 +942,11 @@ def render_hole_id_map(
             thumb_N,
             thumb_ids,
             [
-                (np.array([1.0, 0.0, 0.12]), np.array([0.0, 0.0, 1.0]), "Thumb: Palmar Pad (+X)", True, 0.22),
-                (np.array([0.12, -1.0, 0.10]), np.array([0.0, 0.0, 1.0]), "Thumb: Index/Web Flank (-Y)", True, 0.22),
-                (np.array([0.12, 1.0, 0.10]), np.array([0.0, 0.0, 1.0]), "Thumb: Wrist/Outer Flank (+Y)", True, 0.22),
+                (np.array([1.0, 0.0, 0.10]), np.array([0.0, 0.0, 1.0]), "Thumb: Palmar Pad (+X)", True, 0.22),
+                (np.array([0.10, -1.0, 0.08]), np.array([0.0, 0.0, 1.0]), "Thumb: Index-Side Flank (-Y)", True, 0.22),
+                (np.array([0.10, 1.0, 0.08]), np.array([0.0, 0.0, 1.0]), "Thumb: Palm/Wrist Flank (+Y)", True, 0.22),
                 (np.array([0.18, 0.0, 1.0]), np.array([-1.0, 0.0, 0.0]), "Thumb: Tip Apex (+Z)", True, 0.42),
-                (np.array([-1.0, -0.22, 0.18]), np.array([0.0, 0.0, 1.0]), "Thumb: Dorsal Slot (-X Nail)", False, 0.25),
+                (np.array([-1.0, -0.22, 0.18]), np.array([0.0, 0.0, 1.0]), "Thumb: Dorsal Fingernail Slot (-X)", False, 0.25),
             ],
             (0.22, 0.56, 0.86),
         ),
@@ -1165,8 +1164,8 @@ def generate_all_jigs(
                     out[f"q={q_deg:+.0f}deg"] = pm_q
         return out
 
-    # 1. THUMB (rotate Y_tip -> +Z_print, -Z -> +Y_print, +X_palmar -> +X_print; det=+1)
-    R_thumb = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]], dtype=np.float64)
+    # 1. THUMB (rotate +Z_dip palmar -> +X_print, +X_dip flank -> +Y_print, +Y_dip tip -> +Z_print; det=+1)
+    R_thumb = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64)
     T_thumb = np.eye(4)
     T_thumb[:3, :3] = R_thumb
     m_thumb = _load_mesh_mm(cad_mesh_dir / "right_hand_right_thumb_DIP_Link.STL")
@@ -1291,9 +1290,8 @@ def generate_all_jigs(
             "sensor_vault_clearance_mm": thumb_params.sensor_clearance_mm,
             "taxel_keepout_radius_mm": thumb_params.taxel_keepout_radius_mm,
             "thumb_datum_lands": [
-                "Twin dorsal fingernail rails (x <= -6.2 mm, flanking dorsal flex slot)",
-                "Proximal rigid base collar (z in [10.5, 13.0] mm, masked strictly clear of taxels 23/27/31)",
-                "Top-dome central axial stop pad (taxel-free crown between id 2/3 and id 6/7)",
+                "Twin dorsal fingernail rails + dorsal-tip axial stop crown (x <= -4.6 mm, up to z=34.94 mm, zero fingernail holes)",
+                "Proximal ~210-deg rigid base C-collar (z in [9.5, 13.6] mm, x <= +4.5 mm, completely below lowest taxel Z=14.96 mm)",
             ],
             "four_finger_datum_lands": [
                 "Twin dorsal fingernail rails + dorsal-tip axial stop crown (x <= -4.2 mm, up to z=30.55 mm)",
