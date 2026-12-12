@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import subprocess
@@ -15,6 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import __version__ as STUDIO_VERSION
 from .fault_slice import export_fault_slice
 from .hardware_spec import FINGER_TIP_COUNTS, FINGERS, PACKAGE_ROOT, Revo3HandModel
 from .joint_calibration import audit_joint_sweep_jsonl
@@ -111,6 +113,19 @@ class LiveDeletePointRequest(BaseModel):
     official_sensor_id: int
 
 
+class PulseConfigRequest(BaseModel):
+    enabled: bool = True
+    finger: str | None = None
+    trigger_th: float = 100.0
+    release_ratio: float = 0.40
+
+
+class LiveCommitPulseRequest(BaseModel):
+    finger: str
+    official_sensor_id: int
+    pulse: dict[str, Any] | None = None
+
+
 class CalibrationPoseRequest(BaseModel):
     pose: str
     duration_s: float = 1.0
@@ -162,7 +177,7 @@ def create_app(
     recordings_dir: Path | None = None,
     probes_dir: Path | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="Revo3 Studio — Universal U21T Workbench", version="0.3.0")
+    app = FastAPI(title="Revo3 Studio — Universal U21T Workbench", version=STUDIO_VERSION)
     hand_model = Revo3HandModel()
 
     default_dirs: list[Path] = []
@@ -201,13 +216,28 @@ def create_app(
 
     calib_state_path = rec_dir / "calibration_state.json"
 
+    def _session_matrix_sha256(finger: str) -> str | None:
+        sess = live_calib_sessions.get(finger)
+        n_taxels = FINGER_TIP_COUNTS[finger]
+        if not sess or len(sess.get("rows") or {}) < n_taxels:
+            return None
+        try:
+            mat = np.asarray([sess["rows"][i] for i in range(1, n_taxels + 1)], dtype=np.float64)
+            return hashlib.sha256(np.round(mat, 3).astype(np.float64).tobytes()).hexdigest()[:16]
+        except Exception:
+            return None
+
     def _save_calib_state() -> None:
         payload = {
-            "schema": "revo3_studio_calib_state_v1",
+            "schema": "revo3_studio_calib_state_v2",
+            "studio_version": STUDIO_VERSION,
             "live_sessions": {
                 f: {
                     "rows": {str(k): v for k, v in sess["rows"].items()},
                     "baseline_std": sess["baseline_std"],
+                    "baseline_id": sess.get("baseline_id"),
+                    "events": {str(k): v for k, v in (sess.get("events") or {}).items()},
+                    "history": list(sess.get("history") or [])[-40:],
                 }
                 for f, sess in live_calib_sessions.items()
             },
@@ -218,6 +248,8 @@ def create_app(
                     "n_taxels": r.n_taxels,
                     "sdk_channel_ids_1based": r.sdk_channel_ids_1based,
                     "passed": r.passed,
+                    "solver_version": r.solver_version,
+                    "matrix_sha256": r.matrix_sha256,
                     "gate_bijection": r.gate_bijection,
                     "gate_snr_and_separation": r.gate_snr_and_separation,
                     "gate_spatial_monotonicity": r.gate_spatial_monotonicity,
@@ -226,8 +258,14 @@ def create_app(
                     "spearman_r_dist_crosstalk": r.spearman_r_dist_crosstalk,
                     "fitted_psf_sigma_mm": r.fitted_psf_sigma_mm,
                     "psf_fit_r2": r.psf_fit_r2,
+                    "psf_fit_r2_offdiag": r.psf_fit_r2_offdiag,
+                    "reciprocal_pair_count": r.reciprocal_pair_count,
+                    "sigma_hit_bound": r.sigma_hit_bound,
+                    "direct_hit_count": r.direct_hit_count,
                     "flagged_official_ids": r.flagged_official_ids,
                     "per_taxel_diagnostics": r.per_taxel_diagnostics,
+                    "local_coupling_pairs": r.local_coupling_pairs,
+                    "gain_summary": r.gain_summary,
                 }
                 for f, r in calib_results.items()
             },
@@ -247,7 +285,14 @@ def create_app(
         for f, sess in (raw.get("live_sessions") or {}).items():
             if f in FINGERS and isinstance(sess, dict):
                 rows_int = {int(k): v for k, v in (sess.get("rows") or {}).items()}
-                live_calib_sessions[f] = {"rows": rows_int, "baseline_std": sess.get("baseline_std") or [1.0] * FINGER_TIP_COUNTS[f]}
+                events_int = {int(k): v for k, v in (sess.get("events") or {}).items()} if isinstance(sess.get("events"), dict) else {}
+                live_calib_sessions[f] = {
+                    "rows": rows_int,
+                    "baseline_std": sess.get("baseline_std") or [1.0] * FINGER_TIP_COUNTS[f],
+                    "baseline_id": sess.get("baseline_id"),
+                    "events": events_int,
+                    "history": [int(x) for x in (sess.get("history") or [])],
+                }
         for f, rd in (raw.get("calib_results") or {}).items():
             if f in FINGERS and isinstance(rd, dict):
                 try:
@@ -267,6 +312,14 @@ def create_app(
                         psf_fit_r2=float(rd["psf_fit_r2"]),
                         flagged_official_ids=[int(x) for x in rd.get("flagged_official_ids") or []],
                         per_taxel_diagnostics=list(rd.get("per_taxel_diagnostics") or []),
+                        local_coupling_pairs=list(rd.get("local_coupling_pairs") or []),
+                        gain_summary=dict(rd.get("gain_summary") or {}),
+                        psf_fit_r2_offdiag=float(rd.get("psf_fit_r2_offdiag", 0.0)),
+                        reciprocal_pair_count=int(rd.get("reciprocal_pair_count", 0)),
+                        sigma_hit_bound=bool(rd.get("sigma_hit_bound", False)),
+                        direct_hit_count=int(rd.get("direct_hit_count", 0)),
+                        matrix_sha256=str(rd.get("matrix_sha256") or ""),
+                        solver_version=str(rd.get("solver_version") or "legacy"),
                     )
                     calib_results[f] = res
                     if res.passed:
@@ -653,6 +706,9 @@ def create_app(
             "anomaly_badges": tr.anomaly_badges,
             "events": tr.events,
             "has_unloaded_baseline": tr.unloaded_touch_baseline is not None,
+            "has_touch_delta": tr.touch_delta is not None,
+            "touch_threshold_on": tr.touch_threshold_on,
+            "touch_threshold_off": tr.touch_threshold_off,
             "has_palm_pads": tr.palm_pad_delta is not None,
             "series": {
                 "frame_indices": idx.tolist(),
@@ -741,6 +797,12 @@ def create_app(
                 "boundary_center_mm": np.round(tr.sim_object["boundary_center_mm"], 2).tolist(),
                 "world_z": np.round(tr.sim_object["world_z_in_hand"], 4).tolist(),
             }
+        track_err_deg = (
+            np.round(np.rad2deg(tr.target_rad[k - 1] - q_k), 2).tolist()
+            if k >= 1
+            else None
+        )
+        aw_cnt_k = int(tr.anti_windup_count[k]) if tr.anti_windup_count is not None else 0
         return {
             "frame": k,
             "t_s": round(float(tr.t_s[k]), 4),
@@ -748,10 +810,14 @@ def create_app(
             "target_deg": np.round(np.rad2deg(u_k), 2).tolist(),
             "sim_q_deg": np.round(np.rad2deg(sim_q_k), 2).tolist() if sim_q_k is not None else None,
             "err_deg": np.round(np.rad2deg(u_k - q_k), 2).tolist(),
+            "track_err_deg": track_err_deg,
             "sim_diff_deg": np.round(np.rad2deg(sim_q_k - q_k), 2).tolist() if sim_q_k is not None else None,
             "dq_rad_s": np.round(tr.dq_rad_s[k], 3).tolist(),
             "current_ma": np.round(tr.current_ma[k], 1).tolist() if tr.current_ma is not None else None,
             "touch_raw_115": np.round(tr.touch_raw[k], 1).tolist() if tr.touch_raw is not None else None,
+            "touch_delta_115": np.round(tr.touch_delta[k], 1).tolist() if tr.touch_delta is not None else None,
+            "touch_threshold_on": tr.touch_threshold_on,
+            "touch_threshold_off": tr.touch_threshold_off,
             "touch_bits_115": [int(b > 0.5) for b in tr.touch_bits[k]] if tr.touch_bits is not None else None,
             "sim_touch_bits_115": [int(b > 0.5) for b in tr.sim_touch_bits[k]] if tr.sim_touch_bits is not None else None,
             "sim_obj_speed_rad_s": round(float(tr.sim_obj_speed_rad_s[k]), 3) if tr.sim_obj_speed_rad_s is not None else None,
@@ -764,7 +830,10 @@ def create_app(
                 else None
             ),
             "anti_windup_clamped": tr.anti_windup_joints[k] if tr.anti_windup_joints is not None else [],
+            "anti_windup_count": aw_cnt_k,
             "motor_fault": bool(tr.motor_error_mask[k]) if tr.motor_error_mask is not None else False,
+            "collision_active": bool(tr.collision_mask[k]) if tr.collision_mask is not None else False,
+            "motor_highload_0x900": bool(tr.highload_0x900_mask[k]) if tr.highload_0x900_mask is not None else False,
             "fk": hand_model.fk_skeleton_and_taxels(q_k, tr.joint_order),
             "fk_target": hand_model.fk_skeleton_and_taxels(u_k, tr.joint_order),
             "fk_sim": hand_model.fk_skeleton_and_taxels(sim_q_k, tr.joint_order) if sim_q_k is not None else None,
@@ -951,15 +1020,35 @@ def create_app(
     # ---------- Workspace 3: Tactile Calibration Lab ----------
     @app.get("/api/calibration/status")
     def api_calib_status():
+        stale_fingers: list[str] = []
+        for f, res in calib_results.items():
+            cur_hash = _session_matrix_sha256(f)
+            if cur_hash and res.matrix_sha256 and cur_hash != res.matrix_sha256:
+                stale_fingers.append(f)
         return {
+            "studio_version": STUDIO_VERSION,
             "real_calibrated_fingers": {f: r.passed for f, r in calib_results.items()},
             "real_results": {f: r.to_dict() for f, r in calib_results.items()},
-            "complete_5_fingers": len(calib_results) == len(FINGERS) and all(r.passed for r in calib_results.values()),
+            "stale_fingers": stale_fingers,
+            "complete_5_fingers": (
+                len(calib_results) == len(FINGERS)
+                and all(r.passed for r in calib_results.values())
+                and len(stale_fingers) == 0
+            ),
             "demo_fingers": {f: r.passed for f, r in demo_calib_results.items()},
             "live_sessions": {
                 f: {
                     "captured_ids": sorted(s["rows"].keys()),
                     "captured_count": len(s["rows"]),
+                    "valid_hit_count": sum(
+                        1 for v in s["rows"].values() if len(v) > 0 and float(np.max(v)) >= 15.0
+                    ),
+                    "zero_hit_ids": sorted(
+                        k for k, v in s["rows"].items() if len(v) == 0 or float(np.max(v)) < 15.0
+                    ),
+                    "waveform_event_count": len(s.get("events") or {}),
+                    "last_captured_id": (s.get("history") or [None])[-1],
+                    "baseline_id": s.get("baseline_id"),
                     "total_taxels": FINGER_TIP_COUNTS[f],
                     "captured_peaks": {
                         str(k): int(np.argmax(v)) + 1
@@ -968,13 +1057,17 @@ def create_app(
                     },
                     "captured_details": {
                         str(k): (
-                            lambda arr: {
+                            lambda arr, ev: {
                                 "peak_ch": int(np.argmax(arr)) + 1 if float(arr.max()) > 0 else 0,
                                 "peak_val": round(float(arr.max()), 1),
                                 "top2_ch": int(np.argsort(-arr)[1]) + 1 if len(arr) > 1 and float(arr[np.argsort(-arr)[1]]) > 10 else 0,
                                 "top2_val": round(float(arr[np.argsort(-arr)[1]]), 1) if len(arr) > 1 else 0.0,
+                                "duration_ms": ev.get("duration_ms") if isinstance(ev, dict) else None,
+                                "rise_ms": ev.get("rise_ms") if isinstance(ev, dict) else None,
+                                "first_ch": ev.get("first_channel_1based") if isinstance(ev, dict) else None,
+                                "has_waveform": isinstance(ev, dict),
                             }
-                        )(np.asarray(v, dtype=np.float64))
+                        )(np.asarray(v, dtype=np.float64), (s.get("events") or {}).get(k))
                         for k, v in s["rows"].items()
                         if len(v) > 0
                     },
@@ -983,8 +1076,11 @@ def create_app(
             },
             "has_solved_thresholds": bool(last_solved_thresholds.get("threshold_on")),
             "baseline_active": live_mgr.baseline_mean_115 is not None,
+            "baseline_id": live_mgr.baseline_id,
             "live_mode": live_mgr.mode,
             "live_port": live_mgr.port,
+            "pulse_enabled": live_mgr._pulse_enabled,
+            "pulse_finger": live_mgr._pulse_finger,
             "state_file": str(calib_state_path),
         }
 
@@ -1025,19 +1121,130 @@ def create_app(
             snap = live_mgr.get_recent_finger_peak(req.finger, window_frames=req.window_frames)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        sess = live_calib_sessions.setdefault(req.finger, {"rows": {}, "baseline_std": snap["baseline_std"]})
-        sess["rows"][int(req.official_sensor_id)] = snap["peak_vector"]
+        sess = live_calib_sessions.setdefault(
+            req.finger, {"rows": {}, "baseline_std": snap["baseline_std"], "events": {}, "history": []}
+        )
+        pt_id = int(req.official_sensor_id)
+        sess["rows"][pt_id] = snap["peak_vector"]
         sess["baseline_std"] = snap["baseline_std"]
+        sess["baseline_id"] = snap.get("baseline_id")
+        sess.setdefault("events", {}).pop(pt_id, None)
+        sess.setdefault("history", []).append(pt_id)
+        # Invalidate any stale previous solve whenever raw rows mutate (P0-7)
+        calib_results.pop(req.finger, None)
         _save_calib_state()
         return {
             "finger": req.finger,
-            "official_sensor_id": int(req.official_sensor_id),
+            "official_sensor_id": pt_id,
             "peak_max": snap["peak_max"],
             "peak_channel_1based": snap["peak_channel_1based"],
             "captured_count": len(sess["rows"]),
             "total_taxels": n_taxels,
             "captured_ids": sorted(sess["rows"].keys()),
             "baseline_active": snap["baseline_active"],
+            "baseline_id": snap.get("baseline_id"),
+            "solve_invalidated": True,
+        }
+
+    @app.post("/api/calibration/live/pulse_config")
+    def api_calib_pulse_config(req: PulseConfigRequest):
+        try:
+            return live_mgr.configure_pulse(
+                enabled=req.enabled,
+                finger=req.finger,
+                trigger_th=req.trigger_th,
+                release_ratio=req.release_ratio,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/calibration/live/commit_pulse")
+    def api_calib_commit_pulse(req: LiveCommitPulseRequest):
+        """Commit a backend-segmented short-pulse event (tap-peak-release + raw waveform) to a hole."""
+        if req.finger not in FINGERS:
+            raise HTTPException(status_code=400, detail=f"Invalid finger: {req.finger}")
+        n_taxels = FINGER_TIP_COUNTS[req.finger]
+        pt_id = int(req.official_sensor_id)
+        if not 1 <= pt_id <= n_taxels:
+            raise HTTPException(status_code=400, detail=f"official_sensor_id must be in 1..{n_taxels}")
+        pulse = req.pulse or live_mgr._last_completed_pulse
+        if not isinstance(pulse, dict) or not isinstance(pulse.get("peak_vector"), list):
+            raise HTTPException(status_code=400, detail="没有可提交的短脉冲事件，请先完成一次轻触并松开。")
+        if pulse.get("finger") and pulse.get("finger") != req.finger:
+            raise HTTPException(status_code=400, detail=f"短脉冲手指 {pulse.get('finger')} 与目标 {req.finger} 不匹配")
+        if len(pulse["peak_vector"]) != n_taxels:
+            raise HTTPException(status_code=400, detail=f"脉冲通道数 {len(pulse['peak_vector'])} != {n_taxels}")
+        b_std = pulse.get("baseline_std") or [1.0] * n_taxels
+        sess = live_calib_sessions.setdefault(
+            req.finger, {"rows": {}, "baseline_std": b_std, "events": {}, "history": []}
+        )
+        sess["rows"][pt_id] = [float(x) for x in pulse["peak_vector"]]
+        sess["baseline_std"] = [float(x) for x in b_std]
+        sess["baseline_id"] = pulse.get("baseline_id") or live_mgr.baseline_id
+        sess.setdefault("events", {})[pt_id] = {
+            "pulse_seq": pulse.get("pulse_seq"),
+            "duration_ms": pulse.get("duration_ms"),
+            "rise_ms": pulse.get("rise_ms"),
+            "n_frames": pulse.get("n_frames"),
+            "first_channel_1based": pulse.get("first_channel_1based"),
+            "peak_channel_1based": pulse.get("peak_channel_1based"),
+            "peak_max": pulse.get("peak_max"),
+            "top2_channel_1based": pulse.get("top2_channel_1based"),
+            "top2_val": pulse.get("top2_val"),
+            "pre_base_max": pulse.get("pre_base_max"),
+            "post_base_max": pulse.get("post_base_max"),
+            "baseline_id": pulse.get("baseline_id"),
+            "waveform_trace": pulse.get("waveform_trace") or [],
+        }
+        sess.setdefault("history", []).append(pt_id)
+        calib_results.pop(req.finger, None)
+        _save_calib_state()
+        return {
+            "finger": req.finger,
+            "official_sensor_id": pt_id,
+            "peak_max": float(pulse.get("peak_max", 0.0)),
+            "peak_channel_1based": int(pulse.get("peak_channel_1based", 1)),
+            "duration_ms": pulse.get("duration_ms"),
+            "rise_ms": pulse.get("rise_ms"),
+            "captured_count": len(sess["rows"]),
+            "total_taxels": n_taxels,
+            "captured_ids": sorted(sess["rows"].keys()),
+            "solve_invalidated": True,
+        }
+
+    @app.post("/api/calibration/live/undo")
+    def api_calib_live_undo(req: LiveCalibFingerRequest):
+        """Undo the most recently captured hole on one finger and invalidate stale solve."""
+        if req.finger not in FINGERS:
+            raise HTTPException(status_code=400, detail=f"Invalid finger: {req.finger}")
+        n_taxels = FINGER_TIP_COUNTS[req.finger]
+        sess = live_calib_sessions.get(req.finger)
+        undone_id = None
+        if sess:
+            hist = sess.get("history") or []
+            while hist:
+                cand = int(hist.pop())
+                if cand in sess["rows"]:
+                    undone_id = cand
+                    sess["rows"].pop(cand, None)
+                    (sess.get("events") or {}).pop(cand, None)
+                    break
+            if undone_id is None and sess["rows"]:
+                undone_id = max(sess["rows"].keys())
+                sess["rows"].pop(undone_id, None)
+                (sess.get("events") or {}).pop(undone_id, None)
+            if undone_id is not None:
+                calib_results.pop(req.finger, None)
+                if not sess["rows"]:
+                    live_calib_sessions.pop(req.finger, None)
+                _save_calib_state()
+        cur_rows = live_calib_sessions.get(req.finger, {}).get("rows", {})
+        return {
+            "finger": req.finger,
+            "undone_id": undone_id,
+            "captured_count": len(cur_rows),
+            "total_taxels": n_taxels,
+            "captured_ids": sorted(cur_rows.keys()),
         }
 
     @app.post("/api/calibration/live/delete_point")
@@ -1072,8 +1279,9 @@ def create_app(
         if req.finger not in FINGERS:
             raise HTTPException(status_code=400, detail=f"Invalid finger: {req.finger}")
         live_calib_sessions.pop(req.finger, None)
+        calib_results.pop(req.finger, None)
         _save_calib_state()
-        return {"finger": req.finger, "captured_count": 0}
+        return {"finger": req.finger, "captured_count": 0, "solve_invalidated": True}
 
     @app.post("/api/calibration/hand_pose")
     async def api_calib_hand_pose(req: CalibrationPoseRequest):
@@ -1136,6 +1344,16 @@ def create_app(
     @app.get("/api/calibration/sensor_map.yaml", response_class=PlainTextResponse)
     def api_download_sensor_map(allow_demo: bool = Query(False), allow_partial: bool = Query(False)):
         if calib_results:
+            stale = []
+            for f, res in calib_results.items():
+                cur_hash = _session_matrix_sha256(f)
+                if cur_hash and res.matrix_sha256 and cur_hash != res.matrix_sha256:
+                    stale.append(f)
+            if stale and not allow_partial:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"以下手指在求解后被重新修改过采点，求解结果已过期：{stale}。请先重新点击“求解”后再导出 verified: true 配置。",
+                )
             complete = len(calib_results) == len(FINGERS) and all(r.passed for r in calib_results.values())
             if not complete and not allow_partial:
                 missing = [f for f in FINGERS if f not in calib_results]
@@ -1204,6 +1422,8 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc))
 
         result = {
+            "role": "diagnostic_candidate",
+            "warning": "闭环电机电流受 M2/M6 非指尖指腹载荷与动力学影响，仅供候选参考与基线诊断；当前二值学生推荐保持 120/70 并优先核查多姿态空载基线。",
             "trial_id": tr.trial_id,
             "trial_title": tr.title,
             "unloaded_source": unloaded_source,

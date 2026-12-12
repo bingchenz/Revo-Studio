@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Revo3 Studio — U21T 仿真对齐与采数工作台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=038" />
+  <link rel="stylesheet" href="/static/styles.css?v=040" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark">R3</span>
       <span class="brand-title">Revo3 Studio</span>
-      <span class="brand-sub mono">v0.3.8 · U21T 21DoF · 115触觉</span>
+      <span class="brand-sub mono">v0.4.0 · U21T 21DoF · 115触觉</span>
     </div>
     <nav class="workspace-tabs" role="tablist">
       <button class="tab-btn active" data-tab="replay" role="tab">仿真对齐回放</button>
@@ -139,17 +139,25 @@
                 <option value="ring">仅无名指 (1–21)</option>
                 <option value="little">仅小指 (1–21)</option>
               </select>
+              <select id="bar-display-mode" title="条图显示模式（使用当前日志自身基线与阈值）">
+                <option value="delta" selected>ΔADC (日志基线)</option>
+                <option value="raw">原始 ADC</option>
+                <option value="bits">二值 (实 vs 仿)</option>
+                <option value="xor">XOR 差异</option>
+              </select>
               <select id="bar-scale-select" title="条图纵轴 ADC 量程">
                 <option value="600" selected>量程 600</option>
                 <option value="1200">量程 1200</option>
                 <option value="auto">自适应</option>
               </select>
             </div>
-            <span id="scope-hover-readout" class="mono muted scope-readout">悬停波形或条柱看精确读数 · 悬停条柱联动高亮上方点阵</span>
+            <span id="scope-hover-readout" class="mono muted scope-readout">悬停波形或条柱看精确读数 · 全序号无省略显示（窄屏可横滚）</span>
           </div>
           <div id="replay-bottom-deck" class="bottom-deck mode-split">
             <canvas id="replay-scopes-canvas"></canvas>
-            <canvas id="replay-bars-canvas"></canvas>
+            <div id="replay-bars-scroll" class="bars-scroll">
+              <canvas id="replay-bars-canvas"></canvas>
+            </div>
           </div>
         </div>
       </div>
@@ -218,7 +226,7 @@
                 <th class="num">实机°</th>
                 <th class="num">仿真°</th>
                 <th class="num">目标°</th>
-                <th class="num">差°</th>
+                <th class="num" title="实测跟踪残差 u[t-1] - q[t]（悬停行看本帧指令需求 u[t] - q[t]）">跟差°</th>
                 <th class="num">mA</th>
               </tr>
             </thead>
@@ -318,7 +326,7 @@
           <div class="form-row">
             <label>模式</label>
             <select id="live-mode-select">
-              <option value="hardware">Revo3 U21T 真机串口（只读）</option>
+              <option value="hardware">Revo3 U21T 真机串口（监控；标定页含手动软姿态）</option>
               <option value="tail">Live-Tail 跟踪运行中 JSONL</option>
               <option value="mock" selected>模拟演示手（无硬件自测）</option>
             </select>
@@ -494,27 +502,32 @@
       </div>
       <div class="pane-body">
         <div class="section">
-          <div class="section-title">Step 1 · 定位指套、探针与空载基线</div>
+          <div class="section-title">Step 1 · 连接与空载基线</div>
           <div id="calib-conn-summary" class="hint-line mono" style="margin-top:0;margin-bottom:6px;">正在同步连接与持久化进度...</div>
           <div class="btn-row" style="margin-bottom:6px;">
             <button id="btn-calib-baseline" class="btn secondary" style="flex:1;">一键采空载基线 (20帧)</button>
           </div>
-          <div class="btn-row" style="margin-bottom:4px;">
-            <a class="btn ghost bordered-btn" href="/api/probes/jig_thumb" download style="flex:1;" title="大拇指 31 孔零预压局部支撑定位指套（导孔 Ø2.10mm，传感区 0.90mm 悬空防漂移）">拇指 31孔指套</a>
-            <a class="btn ghost bordered-btn" href="/api/probes/jig_four_finger" download style="flex:1;" title="食/中/无名/小指 4 指通用 21 孔零预压定位指套（导孔 Ø2.20mm，传感区 0.90mm 悬空）">四指通用 21孔套</a>
-          </div>
-          <div class="btn-row" style="margin-bottom:4px;">
-            <a class="btn secondary" href="/api/probes/point_1p6mm" download style="flex:1.15;" title="推荐打印：Ø1.6mm 细探针，无需预扩孔即可吸收 0.25mm FDM 缩孔自由插拔">Ø1.6mm 细探针 (推荐)</a>
-            <a class="btn ghost bordered-btn" href="/api/probes/spread_6p0mm" download style="flex:0.85;" title="可选：拆套后验证硅胶空间 PSF 扩散">Ø6.0mm 扩散针</a>
-          </div>
-          <div class="btn-row">
-            <button id="btn-preview-id-map" class="btn secondary" style="flex:1;">弹窗查看孔位编号图</button>
-            <a class="btn ghost bordered-btn" href="/api/probes/jig_id_map" download title="下载高清白底 PNG 打印">下载图</a>
-          </div>
+          <details class="details-fold inline-fold">
+            <summary>准备工具 · 指套/探针 STL 与孔位编号图</summary>
+            <div style="margin-top:6px;">
+              <div class="btn-row" style="margin-bottom:4px;">
+                <a class="btn ghost bordered-btn" href="/api/probes/jig_thumb" download style="flex:1;" title="大拇指 31 孔零预压局部支撑定位指套（导孔 Ø2.10mm，传感区 0.90mm 悬空防漂移）">拇指 31孔指套</a>
+                <a class="btn ghost bordered-btn" href="/api/probes/jig_four_finger" download style="flex:1;" title="食/中/无名/小指 4 指通用 21 孔零预压定位指套 v2">四指通用 21孔套 v2</a>
+              </div>
+              <div class="btn-row" style="margin-bottom:4px;">
+                <a class="btn secondary" href="/api/probes/point_1p6mm" download style="flex:1.15;" title="推荐打印：Ø1.6mm 细探针，无需预扩孔即可吸收 0.25mm FDM 缩孔自由插拔">Ø1.6mm 细探针 (推荐)</a>
+                <a class="btn ghost bordered-btn" href="/api/probes/spread_6p0mm" download style="flex:0.85;" title="可选：拆套后验证硅胶空间 PSF 扩散">Ø6.0mm 扩散针</a>
+              </div>
+              <div class="btn-row">
+                <button id="btn-preview-id-map" class="btn secondary" style="flex:1;">弹窗查看孔位编号图</button>
+                <a class="btn ghost bordered-btn" href="/api/probes/jig_id_map" download title="下载高清白底 PNG 打印">下载图</a>
+              </div>
+            </div>
+          </details>
         </div>
 
         <div class="section">
-          <div class="section-title">Step 2 · 逐孔按压采集（自动保存断点）</div>
+          <div class="section-title">Step 2 · 短脉冲逐孔采集（轻触松开，免稳压）</div>
           <div id="calib-finger-pills" class="finger-progress-row mono"></div>
           <div class="form-row">
             <label>当前手指</label>
@@ -537,6 +550,7 @@
             <div class="inline-pair">
               <input id="calib-point-id" type="number" value="1" min="1" max="31" class="w-56" title="当前按压的官方 CAD 孔位 ID（可用 ←/→ 切换，空格捕获）" />
               <button id="btn-calib-capture-pt" class="btn secondary" style="flex:1;" title="快捷键：空格">捕获 (空格)</button>
+              <button id="btn-calib-undo" class="btn ghost bordered-btn compact-btn" title="撤销最近录入的一孔并失效过期求解">撤销</button>
               <button id="btn-calib-delete-pt" class="btn ghost bordered-btn compact-btn" title="仅清空当前孔 ID 的记录，不影响其它孔（也可右键点击 CAD 点阵单删）">删此孔</button>
             </div>
           </div>
@@ -545,13 +559,13 @@
             <button id="btn-calib-live-reset" class="btn ghost bordered-btn">清空</button>
           </div>
           <div class="form-row">
-            <label>免手点模式</label>
+            <label>短脉冲模式</label>
             <div class="inline-pair" style="align-items:center;">
-              <label class="toggle-inline" style="margin:0;font-size:11.5px;flex:1;white-space:nowrap;">
+              <label class="toggle-inline" style="margin:0;font-size:11.5px;flex:1;white-space:nowrap;" title="后端完整识别「轻触→峰值→松开」短脉冲并自动保存原始波形，完全无需稳压 350ms">
                 <input id="chk-auto-latch" type="checkbox" />
-                <span>自动锁存</span>
+                <span>轻触松开自动录</span>
               </label>
-              <input id="auto-latch-th" type="number" value="120" step="10" class="w-56" title="自动锁存触发阈值 (ΔADC)" />
+              <input id="auto-latch-th" type="number" value="100" step="10" class="w-56" title="短脉冲触发阈值 (ΔADC，需先采空载基线)" />
             </div>
           </div>
           <div class="form-row" style="margin-top:-2px;">
@@ -570,24 +584,24 @@
               <input id="calib-matrix-file" type="file" accept=".json" style="display:none;" />
             </label>
           </div>
-          <div id="calib-live-status" class="hint-line mono">就绪：点击右侧 CAD 点阵或按 ←/→ 选点，按空格或启用自动锁存采集。</div>
+          <div id="calib-live-status" class="hint-line mono">就绪：点击右侧 CAD 点阵或按 ←/→ 选点，轻触后松开自动录或按空格捕获。</div>
         </div>
 
         <details class="details-fold">
-          <summary>辅助工具 · 按真机日志反推分指滞回阈值</summary>
+          <summary>诊断候选 · 按真机日志反推分指滞回阈值（仅供排查）</summary>
           <div style="margin-top:8px;">
             <div class="form-row">
               <label>真机日志</label>
               <select id="parity-trial-select"></select>
             </div>
             <div class="btn-row" style="margin-bottom:6px;">
-              <button id="btn-calib-thresholds" class="btn secondary" style="flex:1;">分指电流标定阈值</button>
+              <button id="btn-calib-thresholds" class="btn secondary" style="flex:1;">分指电流候选阈值（诊断）</button>
             </div>
             <div class="btn-row" style="margin-bottom:6px;">
               <button id="btn-download-th-yaml" class="btn ghost bordered-btn" style="flex:1;">下载 thresholds.yaml</button>
               <button id="btn-apply-th-live" class="btn ghost bordered-btn" style="flex:1;">回填实时监控</button>
             </div>
-            <div id="calib-th-result" class="hint-line mono" style="white-space:pre-wrap;">优先使用日志 initialization.touch_baseline 真 40 帧空载窗口与分指电机电流。</div>
+            <div id="calib-th-result" class="hint-line mono" style="white-space:pre-wrap;">注意：闭环电流含 M2/M6 非指尖载荷，仅作候选诊断；部署推荐保持 120/70 + 空载基线检查。</div>
           </div>
         </details>
       </div>
@@ -614,18 +628,24 @@
         </div>
       </div>
       <div class="pane-head">
-        <h2>CAD 引导点阵与响应矩阵（点击点位可直接切换/重采）</h2>
+        <div class="toolbar" style="gap:8px;">
+          <div class="seg-group" id="calib-view-modes" role="tablist" title="切换标定视图：现场采集聚焦大 CAD 点阵，数据分析展开响应矩阵与 PSF">
+            <button class="seg-btn active" data-calib-view="capture">现场采集</button>
+            <button class="seg-btn" data-calib-view="analysis">数据分析 (矩阵/PSF)</button>
+          </div>
+          <span id="calib-tri-counts" class="mono muted" style="font-size:11px;">已采 0 · 有效命中 0 · 未求解</span>
+        </div>
         <span id="calib-psf-meta" class="mono muted">等待实测采集或导入矩阵</span>
       </div>
-      <div class="calib-center-grid">
-        <div class="calib-box">
+      <div id="calib-center-grid" class="calib-center-grid view-capture">
+        <div class="calib-box" id="calib-cad-box">
           <div class="subbar">
-            <span class="section-title">CAD 标定引导点阵</span>
+            <span class="section-title">CAD 标定引导点阵（左键选点 / 右键单删）</span>
             <span id="calib-cad-meta" class="mono muted">—</span>
           </div>
           <canvas id="calib-cad-canvas"></canvas>
         </div>
-        <div class="calib-box">
+        <div class="calib-box" id="calib-matrix-box">
           <div class="subbar">
             <span class="section-title">重排响应矩阵 R_ij</span>
             <span class="mono muted">强对角 = 严格双射</span>
@@ -683,6 +703,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=038"></script>
+  <script src="/static/app.js?v=040"></script>
 </body>
 </html>

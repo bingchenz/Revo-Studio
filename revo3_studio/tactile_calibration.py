@@ -17,6 +17,7 @@ Implements three formally checkable conditions for lossless binary tactile corre
 """
 from __future__ import annotations
 
+import hashlib
 import math
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
@@ -24,6 +25,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 import yaml
 
+from . import __version__ as STUDIO_VERSION
 from .hardware_spec import FINGER_TIP_MODULE_ID, FINGERS, Revo3HandModel
 
 try:
@@ -140,6 +142,12 @@ class BijectionVerificationResult:
     per_taxel_diagnostics: list[dict[str, Any]]
     local_coupling_pairs: list[dict[str, Any]] = field(default_factory=list)
     gain_summary: dict[str, Any] = field(default_factory=dict)
+    psf_fit_r2_offdiag: float = 0.0
+    reciprocal_pair_count: int = 0
+    sigma_hit_bound: bool = False
+    direct_hit_count: int = 0
+    matrix_sha256: str = ""
+    solver_version: str = STUDIO_VERSION
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -148,6 +156,8 @@ class BijectionVerificationResult:
             "n_taxels": self.n_taxels,
             "sdk_channel_ids_by_official_sensor_id": self.sdk_channel_ids_1based,
             "passed": self.passed,
+            "solver_version": self.solver_version,
+            "matrix_sha256": self.matrix_sha256,
             "gates": {
                 "bijection": self.gate_bijection,
                 "snr_and_separation": self.gate_snr_and_separation,
@@ -159,6 +169,10 @@ class BijectionVerificationResult:
                 "spearman_r_dist_crosstalk": round(self.spearman_r_dist_crosstalk, 4),
                 "fitted_psf_sigma_mm": round(self.fitted_psf_sigma_mm, 3),
                 "psf_fit_r2": round(self.psf_fit_r2, 4),
+                "psf_fit_r2_offdiag": round(self.psf_fit_r2_offdiag, 4),
+                "reciprocal_pair_count": int(self.reciprocal_pair_count),
+                "sigma_hit_bound": bool(self.sigma_hit_bound),
+                "direct_hit_count": int(self.direct_hit_count),
             },
             "flagged_official_ids": self.flagged_official_ids,
             "local_coupling_pairs": self.local_coupling_pairs,
@@ -304,6 +318,7 @@ def solve_and_verify_finger_bijection(
     k_off = K_obs[mask]
 
     # Fit Gaussian PSF K(d) = exp(-d^2 / (2 * sigma_mm^2))
+    # Report BOTH full-matrix R^2 (legacy traceability) and off-diagonal-only R^2 (uninflated by forced 1.0 diagonal)
     sigmas = np.linspace(0.5, 6.0, 221)
     best_sigma = 1.5
     best_sse = float("inf")
@@ -317,6 +332,24 @@ def solve_and_verify_finger_bijection(
             best_sigma = float(sg)
     ss_tot = float(np.sum((k_all - k_all.mean()) ** 2))
     psf_r2 = 1.0 - best_sse / max(ss_tot, 1e-12)
+
+    pred_off = np.exp(-0.5 * (d_off / best_sigma) ** 2)
+    sse_off = float(np.sum((k_off - pred_off) ** 2))
+    ss_tot_off = float(np.sum((k_off - k_off.mean()) ** 2))
+    psf_r2_offdiag = (1.0 - sse_off / ss_tot_off) if ss_tot_off > 1e-12 else 0.0
+    sigma_hit_bound = bool(best_sigma <= float(sigmas[0]) + 1e-6 or best_sigma >= float(sigmas[-1]) - 1e-6)
+
+    # Count genuine unordered bidirectional coupled pairs (both R_ij > 20 and R_ji > 20)
+    triu_i, triu_j = np.triu_indices(n, k=1)
+    reciprocal_pair_count = int(np.sum((R_pos[triu_i, triu_j] > 20.0) & (R_pos[triu_j, triu_i] > 20.0)))
+    direct_hit_count = int(
+        sum(
+            1
+            for i in range(n)
+            if float(R_aligned[i, i]) >= max(15.0, min_snr_gate * float(sigma_aligned[i]))
+        )
+    )
+    matrix_sha256 = hashlib.sha256(np.round(R, 3).astype(np.float64).tobytes()).hexdigest()[:16]
 
     # Evaluate distance-crosstalk Spearman within physically active PSF support
     noise_ratio_off = (4.5 * np.broadcast_to(sigma_aligned[None, :], (n, n)) / diag_safe[None, :])[mask]
@@ -404,6 +437,12 @@ def solve_and_verify_finger_bijection(
         per_taxel_diagnostics=per_taxel,
         local_coupling_pairs=local_coupling_pairs,
         gain_summary=gain_summary,
+        psf_fit_r2_offdiag=psf_r2_offdiag,
+        reciprocal_pair_count=reciprocal_pair_count,
+        sigma_hit_bound=sigma_hit_bound,
+        direct_hit_count=direct_hit_count,
+        matrix_sha256=matrix_sha256,
+        solver_version=STUDIO_VERSION,
     )
 
 

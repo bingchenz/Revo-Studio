@@ -275,9 +275,24 @@ class LiveRevo3Manager:
         # subtraction on the output/display/binarization path so re-calibration never double-permutes.
         self.baseline_mean_115: np.ndarray | None = None
         self.baseline_std_115: np.ndarray | None = None
+        self.baseline_id: str | None = None
         self.sensor_perm_by_finger: dict[str, list[int]] = {}
-        self._recent_raw_115: deque[np.ndarray] = deque(maxlen=80)
+        self._recent_raw_115: deque[np.ndarray] = deque(maxlen=400)
+        self._recent_ts_ns: deque[int] = deque(maxlen=400)
         self._last_frame: dict[str, Any] | None = None
+
+        # Backend Short-Pulse Event Detector (tap -> peak -> release, zero steady-pressure requirement)
+        self._pulse_enabled: bool = False
+        self._pulse_finger: str = "index"
+        self._pulse_trigger_th: float = 100.0
+        self._pulse_release_ratio: float = 0.40
+        self._pulse_allow_mock: bool = False
+        self._pulse_state: str = "idle"  # "idle" | "active"
+        self._pulse_pre_frames: deque[tuple[int, np.ndarray]] = deque(maxlen=5)
+        self._pulse_active_frames: list[tuple[int, np.ndarray]] = []
+        self._pulse_first_channel: int = 1
+        self._pulse_seq: int = 0
+        self._last_completed_pulse: dict[str, Any] | None = None
 
         # Precompute SDK -> policy joint permutation
         idx_map = {n: i for i, n in enumerate(SDK_JOINT_ORDER)}
@@ -314,6 +329,10 @@ class LiveRevo3Manager:
         self._tail_inode: int | None = None
         self._tail_s2p_perm: list[int] = list(self._sdk_to_policy_perm)
         self._tail_touch_offsets: dict[str, list[float]] = {}
+        self._tail_touch_offset_115: np.ndarray | None = None
+        self._tail_threshold_on: float = 120.0
+        self._tail_threshold_off: float = 70.0
+        self._tail_prev_target_pol: np.ndarray | None = None
         self._tail_sensor_perm: dict[str, list[int]] | None = None
         self._tail_last_frame_mono: float = 0.0
         self._tail_last_payload: dict[str, Any] | None = None
@@ -461,12 +480,17 @@ class LiveRevo3Manager:
             "tail_frames": self._tail_frame_count if self.mode == "tail" else 0,
             "connected": self.connected,
             "baseline_active": self.baseline_mean_115 is not None,
+            "baseline_id": self.baseline_id,
             "per_taxel_thresholds": self.threshold_on_115 is not None,
             "sensor_map_fingers": sorted(self.sensor_perm_by_finger.keys()),
             "recording": self.recording,
             "recorded_frames": self._record_frames,
             "record_path": str(self.record_path) if self.record_path else None,
             "active_calib_pose": self.active_calib_pose,
+            "pulse_enabled": self._pulse_enabled,
+            "pulse_state": self._pulse_state,
+            "pulse_finger": self._pulse_finger,
+            "pulse_seq": self._pulse_seq,
         }
 
     def apply_sensor_map(self, finger: str, sdk_channel_ids_1based: list[int]) -> None:
@@ -493,9 +517,12 @@ class LiveRevo3Manager:
         arr = np.stack(samples, axis=0)
         self.baseline_mean_115 = arr.mean(axis=0).astype(np.float32)
         self.baseline_std_115 = np.maximum(arr.std(axis=0), 1.0).astype(np.float32)
+        self.baseline_id = time.strftime("%Y%m%d_%H%M%S") + f"_{int(time.monotonic_ns() % 10000):04d}"
         self._prev_bits = np.zeros(115, dtype=np.float32)
+        self._reset_pulse_state()
         return {
             "frames": len(samples),
+            "baseline_id": self.baseline_id,
             "baseline_mean_min": round(float(self.baseline_mean_115.min()), 2),
             "baseline_mean_max": round(float(self.baseline_mean_115.max()), 2),
             "baseline_std_median": round(float(np.median(self.baseline_std_115)), 2),
@@ -507,8 +534,154 @@ class LiveRevo3Manager:
     def clear_baseline(self) -> dict[str, Any]:
         self.baseline_mean_115 = None
         self.baseline_std_115 = None
+        self.baseline_id = None
         self._prev_bits = np.zeros(115, dtype=np.float32)
-        return {"baseline_active": False}
+        self._reset_pulse_state()
+        return {"baseline_active": False, "baseline_id": None}
+
+    def _reset_pulse_state(self) -> None:
+        self._pulse_state = "idle"
+        self._pulse_pre_frames.clear()
+        self._pulse_active_frames.clear()
+        self._pulse_first_channel = 1
+
+    def configure_pulse(
+        self,
+        *,
+        enabled: bool,
+        finger: str | None = None,
+        trigger_th: float | None = None,
+        release_ratio: float | None = None,
+    ) -> dict[str, Any]:
+        """Configure backend tap-peak-release short-pulse detector (zero steady-pressure hold)."""
+        if finger is not None:
+            if finger not in FINGERS:
+                raise ValueError(f"Unknown finger: {finger}")
+            if finger != self._pulse_finger:
+                self._reset_pulse_state()
+            self._pulse_finger = finger
+        if trigger_th is not None:
+            self._pulse_trigger_th = max(20.0, float(trigger_th))
+        if release_ratio is not None:
+            self._pulse_release_ratio = min(max(float(release_ratio), 0.15), 0.8)
+        self._pulse_enabled = bool(enabled)
+        if not self._pulse_enabled:
+            self._reset_pulse_state()
+        return {
+            "enabled": self._pulse_enabled,
+            "finger": self._pulse_finger,
+            "trigger_th": self._pulse_trigger_th,
+            "release_ratio": self._pulse_release_ratio,
+            "state": self._pulse_state,
+            "pulse_seq": self._pulse_seq,
+        }
+
+    def _update_pulse_detector(self, ts_ns: int, delta_sdk_115: np.ndarray) -> dict[str, Any]:
+        """Advance backend short-pulse FSM on monotonic timestamped ΔADC vector (UNPERMUTED SDK order)."""
+        hw_ready = (self.mode == "hardware") or self._pulse_allow_mock
+        base_ready = self.baseline_mean_115 is not None
+        status: dict[str, Any] = {
+            "enabled": self._pulse_enabled,
+            "finger": self._pulse_finger,
+            "state": self._pulse_state,
+            "ready": bool(self._pulse_enabled and hw_ready and base_ready),
+            "trigger_th": self._pulse_trigger_th,
+            "release_th": round(max(20.0, self._pulse_trigger_th * self._pulse_release_ratio), 1),
+            "pulse_seq": self._pulse_seq,
+            "completed_pulse": None,
+        }
+        if not (self._pulse_enabled and hw_ready and base_ready):
+            if self._pulse_state != "idle":
+                self._reset_pulse_state()
+            status["state"] = self._pulse_state
+            return status
+
+        f_idx = FINGERS.index(self._pulse_finger)
+        s0, s1 = FINGER_SPLITS[f_idx]
+        vec = np.asarray(delta_sdk_115[s0:s1], dtype=np.float32).copy()
+        peak_val = float(np.max(vec)) if len(vec) else 0.0
+        rel_th = max(20.0, self._pulse_trigger_th * self._pulse_release_ratio)
+
+        if self._pulse_state == "idle":
+            if peak_val >= self._pulse_trigger_th:
+                self._pulse_state = "active"
+                self._pulse_active_frames = [(ts_ns, vec)]
+                self._pulse_first_channel = int(np.argmax(vec) + 1)
+            else:
+                self._pulse_pre_frames.append((ts_ns, vec))
+            status["state"] = self._pulse_state
+            return status
+
+        # state == "active": accumulate complete rise -> peak -> fall until clean release (or 6s cap)
+        self._pulse_active_frames.append((ts_ns, vec))
+        elapsed_ms = (ts_ns - self._pulse_active_frames[0][0]) * 1e-6
+        if peak_val <= rel_th or len(self._pulse_active_frames) >= 120 or elapsed_ms >= 6000.0:
+            frames = list(self._pulse_active_frames)
+            pre = list(self._pulse_pre_frames)
+            t0_ns = frames[0][0]
+            t_end_ns = frames[-1][0]
+            mat = np.stack([v for _, v in frames], axis=0)
+            pos_mat = np.maximum(mat, 0.0)
+            # Pick frame with strongest single-channel peak (immune to broad late hand-shake bleed)
+            best_i = int(np.argmax(pos_mat.max(axis=1)))
+            peak_vec = pos_mat[best_i]
+            order = np.argsort(-peak_vec)
+            top1_ch = int(order[0] + 1)
+            top1_val = float(peak_vec[order[0]])
+            top2_ch = int(order[1] + 1) if len(order) > 1 else 0
+            top2_val = float(peak_vec[order[1]]) if len(order) > 1 else 0.0
+            rise_ms = max(0.0, (frames[best_i][0] - t0_ns) * 1e-6)
+            dur_ms = max(0.0, (t_end_ns - t0_ns) * 1e-6)
+            pre_base_max = float(max((float(np.max(v)) for _, v in pre), default=0.0))
+            post_base_max = float(peak_val)
+            b_std = (
+                self.baseline_std_115[s0:s1]
+                if self.baseline_std_115 is not None
+                else np.ones(s1 - s0, dtype=np.float32)
+            )
+            # Compact waveform trace (at most 40 frames) for post-hoc audit without bloating JSON
+            stride = max(1, len(frames) // 40)
+            wf_trace = [
+                {
+                    "dt_ms": round((t_i - t0_ns) * 1e-6, 1),
+                    "max_val": round(float(np.max(v_i)), 1),
+                    "top_ch": int(np.argmax(v_i) + 1),
+                }
+                for t_i, v_i in frames[::stride]
+            ]
+            self._pulse_seq += 1
+            completed = {
+                "pulse_seq": self._pulse_seq,
+                "finger": self._pulse_finger,
+                "baseline_id": self.baseline_id,
+                "t_start_ns": int(t0_ns),
+                "t_peak_ns": int(frames[best_i][0]),
+                "t_end_ns": int(t_end_ns),
+                "rise_ms": round(rise_ms, 1),
+                "duration_ms": round(dur_ms, 1),
+                "n_frames": len(frames),
+                "first_channel_1based": self._pulse_first_channel,
+                "peak_channel_1based": top1_ch,
+                "peak_max": round(top1_val, 2),
+                "top2_channel_1based": top2_ch,
+                "top2_val": round(top2_val, 2),
+                "pre_base_max": round(pre_base_max, 1),
+                "post_base_max": round(post_base_max, 1),
+                "peak_vector": np.round(peak_vec, 2).tolist(),
+                "baseline_std": np.round(b_std, 2).tolist(),
+                "waveform_trace": wf_trace,
+            }
+            self._last_completed_pulse = completed
+            self._reset_pulse_state()
+            status["state"] = "idle"
+            status["pulse_seq"] = self._pulse_seq
+            status["completed_pulse"] = completed
+            return status
+
+        status["state"] = "active"
+        status["active_frames"] = len(self._pulse_active_frames)
+        status["active_peak"] = round(float(max(float(np.max(v)) for _, v in self._pulse_active_frames)), 1)
+        return status
 
     def get_recent_finger_peak(self, finger: str, window_frames: int = 20) -> dict[str, Any]:
         """Return peak baseline-subtracted UNPERMUTED SDK vector for one finger over recent live frames."""
@@ -534,6 +707,7 @@ class LiveRevo3Manager:
             "peak_channel_1based": int(np.argmax(peak_vec) + 1),
             "baseline_std": np.round(b_std, 2).tolist(),
             "baseline_active": self.baseline_mean_115 is not None,
+            "baseline_id": self.baseline_id,
         }
 
     def start_recording(self, *, task: str = "revo3_u21t_live", object_name: str = "unknown", note: str = "") -> dict[str, Any]:
@@ -914,6 +1088,10 @@ class LiveRevo3Manager:
         self._tail_offset = 0
         self._tail_s2p_perm = list(self._sdk_to_policy_perm)
         self._tail_touch_offsets = {}
+        self._tail_touch_offset_115 = None
+        self._tail_threshold_on = 120.0
+        self._tail_threshold_off = 70.0
+        self._tail_prev_target_pol = None
         self._tail_sensor_perm = None
         self._tail_frame_count = 0
         self._tail_last_payload = None
@@ -953,6 +1131,13 @@ class LiveRevo3Manager:
                 offs = det.get("all_touch_modules_offset_sdk")
                 if isinstance(offs, dict):
                     self._tail_touch_offsets = {str(k): [float(x) for x in v] for k, v in offs.items() if isinstance(v, list)}
+                off_115 = det.get("offset_sdk")
+                if isinstance(off_115, list) and len(off_115) == 115:
+                    self._tail_touch_offset_115 = np.asarray(off_115, dtype=np.float32)
+                if det.get("threshold_on") is not None:
+                    self._tail_threshold_on = float(det["threshold_on"])
+                if det.get("threshold_off") is not None:
+                    self._tail_threshold_off = float(det["threshold_off"])
                 ch_by_mod = det.get("sdk_channel_ids_by_module")
                 if isinstance(ch_by_mod, list) and len(ch_by_mod) == len(FINGERS):
                     perm_map: dict[str, list[int]] = {}
@@ -1000,6 +1185,24 @@ class LiveRevo3Manager:
             else:
                 raw_parts.append(np.zeros(FINGER_TIP_COUNTS[f], dtype=np.float32))
         touch_raw = np.concatenate(raw_parts, axis=0)
+        # Compute real baseline-subtracted ΔADC using the trial's own touch_baseline offset
+        if self._tail_touch_offset_115 is not None and len(self._tail_touch_offset_115) == 115:
+            touch_delta = touch_raw - self._tail_touch_offset_115
+        elif self._tail_touch_offsets:
+            off_parts = []
+            for f in FINGERS:
+                mid = str(FINGER_TIP_MODULE_ID[f])
+                off_v = self._tail_touch_offsets.get(mid)
+                if off_v and len(off_v) == FINGER_TIP_COUNTS[f]:
+                    oa = np.asarray(off_v, dtype=np.float32)
+                    if self._tail_sensor_perm and f in self._tail_sensor_perm:
+                        oa = oa[self._tail_sensor_perm[f]]
+                    off_parts.append(oa)
+                else:
+                    off_parts.append(np.zeros(FINGER_TIP_COUNTS[f], dtype=np.float32))
+            touch_delta = touch_raw - np.concatenate(off_parts, axis=0)
+        else:
+            touch_delta = touch_raw
         bits_src = mi.get("student_tactile_frame") or row.get("touch_bits_115") or [0] * 115
         bits = [int(float(b) > 0.5) for b in bits_src[:115]]
 
@@ -1018,10 +1221,29 @@ class LiveRevo3Manager:
                     palm_pads[name] = round(peak, 1)
 
         diag = row.get("diagnostics") or {}
-        aw_joints = diag.get("anti_windup_clamped_joints") or []
+        aw_raw = diag.get("anti_windup_clamped_joints")
+        if isinstance(aw_raw, list):
+            aw_joints = [str(x) for x in aw_raw]
+            aw_count = len(aw_joints)
+        elif isinstance(aw_raw, (int, float)):
+            aw_joints = []
+            aw_count = max(0, int(aw_raw))
+        else:
+            aw_joints = []
+            aw_count = 0
         err_codes = mt.get("motor_error_code") or []
-        nonzero_err = sum(1 for x in err_codes if int(x) != 0) if isinstance(err_codes, list) else 0
-        collision = bool(mt.get("collision_active", False))
+        ec_ints = [int(x) for x in err_codes] if isinstance(err_codes, list) else []
+        highload_0x900 = sum(1 for x in ec_ints if x == 0x900)
+        real_fault_err = sum(1 for x in ec_ints if x not in (0, 0x800, 0x900))
+        coll_raw = mt.get("collision_active", False)
+        collision = any(bool(x) for x in coll_raw) if isinstance(coll_raw, (list, tuple)) else bool(coll_raw)
+
+        track_err = (
+            np.round(np.rad2deg(self._tail_prev_target_pol - q_pol), 2).tolist()
+            if self._tail_prev_target_pol is not None
+            else None
+        )
+        self._tail_prev_target_pol = target_pol.copy()
 
         fk = self.hand_model.fk_skeleton_and_taxels(q_pol, DEFAULT_POLICY_JOINT_ORDER)
         fk_target = self.hand_model.fk_skeleton_and_taxels(target_pol, DEFAULT_POLICY_JOINT_ORDER)
@@ -1035,18 +1257,24 @@ class LiveRevo3Manager:
             "elapsed_s": round(time.monotonic() - self._t0, 3),
             "mode": "tail",
             "tail_frame": int(row.get("frame", self._tail_frame_count)),
+            "target_available": True,
             "q_deg": np.round(np.rad2deg(q_pol), 2).tolist(),
             "target_deg": np.round(np.rad2deg(target_pol), 2).tolist(),
             "err_deg": np.round(np.rad2deg(target_pol - q_pol), 2).tolist(),
+            "track_err_deg": track_err,
             "dq_rad_s": np.round(dq_pol, 3).tolist(),
             "current_ma": np.round(cur_pol, 1).tolist(),
             "temp_c": temps_pol,
             "touch_raw_115": np.round(touch_raw, 1).tolist(),
-            "touch_delta_115": np.round(touch_raw, 1).tolist(),
+            "touch_delta_115": np.round(touch_delta, 1).tolist(),
             "touch_bits_115": bits,
+            "touch_threshold_on": self._tail_threshold_on,
+            "touch_threshold_off": self._tail_threshold_off,
             "palm_pads_delta": palm_pads,
-            "anti_windup_clamped": aw_joints if isinstance(aw_joints, list) else [],
-            "motor_error_count": nonzero_err,
+            "anti_windup_clamped": aw_joints,
+            "anti_windup_count": aw_count,
+            "motor_error_count": real_fault_err,
+            "motor_highload_0x900_count": highload_0x900,
             "collision_active": collision,
             "fk": fk,
             "fk_target": fk_target,
@@ -1417,11 +1645,13 @@ class LiveRevo3Manager:
             if len(self._bus_ms_history) > 300:
                 self._bus_ms_history = self._bus_ms_history[-300:]
 
-            # Store UNPERMUTED raw SDK vector for calibration & baseline
+            # Store UNPERMUTED raw SDK vector + monotonic timestamp for calibration, baseline & pulse detector
             self._recent_raw_115.append(touch_raw_sdk.copy())
+            self._recent_ts_ns.append(int(t_end))
 
             # Baseline subtraction happens in raw SDK order; sensor_perm is applied ONLY to display & binarized outputs
             delta_sdk = touch_raw_sdk - self.baseline_mean_115 if self.baseline_mean_115 is not None else touch_raw_sdk
+            pulse_status = self._update_pulse_detector(int(t_end), delta_sdk)
             touch_raw_display = self._apply_perm_115(touch_raw_sdk)
             touch_signal = self._apply_perm_115(delta_sdk)
 
@@ -1467,13 +1697,16 @@ class LiveRevo3Manager:
                 self._record_frames += 1
 
             temps_json = [None if (not math.isfinite(float(x))) else round(float(x), 1) for x in temps_pol]
+            target_avail = self.mode != "hardware"
+            err_ints = [int(x) for x in self._last_errors_sdk]
             frame_payload = {
                 "seq": self._frame_seq,
                 "elapsed_s": round(elapsed, 3),
                 "mode": self.mode,
+                "target_available": target_avail,
                 "q_deg": np.round(np.rad2deg(q_pol), 2).tolist(),
-                "target_deg": np.round(np.rad2deg(target_pol), 2).tolist(),
-                "err_deg": np.round(np.rad2deg(target_pol - q_pol), 2).tolist(),
+                "target_deg": np.round(np.rad2deg(target_pol), 2).tolist() if target_avail else None,
+                "err_deg": np.round(np.rad2deg(target_pol - q_pol), 2).tolist() if target_avail else None,
                 "dq_rad_s": np.round(dq_pol, 3).tolist(),
                 "current_ma": np.round(cur_pol, 1).tolist(),
                 "temp_c": temps_json,
@@ -1482,10 +1715,12 @@ class LiveRevo3Manager:
                 "touch_delta_115": np.round(touch_signal, 1).tolist(),
                 "touch_delta_sdk_115": np.round(delta_sdk, 1).tolist(),
                 "touch_bits_115": [int(b) for b in bits],
-                "motor_error_count": sum(1 for x in self._last_errors_sdk if x != 0),
+                "motor_error_count": sum(1 for x in err_ints if x not in (0, 0x800, 0x900)),
+                "motor_highload_0x900_count": sum(1 for x in err_ints if x == 0x900),
                 "collision_active": bool(self._last_collision_active),
                 "fk": fk,
-                "fk_target": fk_target,
+                "fk_target": fk_target if target_avail else None,
+                "pulse_status": pulse_status,
                 "resources": self._read_system_resources(),
             }
             self._last_frame = frame_payload

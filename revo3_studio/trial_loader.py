@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
+import yaml
 
 from .hardware_spec import (
     DEFAULT_POLICY_JOINT_ORDER,
@@ -24,6 +25,15 @@ from .hardware_spec import (
     FINGERS,
     SDK_JOINT_ORDER,
 )
+
+
+def _has_collision_active(value: Any) -> bool:
+    """Safely interpret collision_active whether scalar bool or 21-element list of bools."""
+    if isinstance(value, (list, tuple)):
+        return any(bool(x) for x in value)
+    if isinstance(value, np.ndarray):
+        return bool(np.any(value))
+    return bool(value)
 
 
 @dataclass
@@ -59,10 +69,16 @@ class LoadedTrial:
     sim_object: dict[str, Any] | None = None  # Full 3D object & environment interaction state in hand frame
     sim_video_path: Path | None = None  # Optional Isaac Sim rendered MP4 video
     sim_parity_summary: dict[str, Any] | None = None
-    # Additional real-deploy diagnostics (v0.3)
+    # Additional real-deploy diagnostics (v0.3–v0.4)
     unloaded_touch_baseline: np.ndarray | None = None  # (T0, 115) real unloaded touch_baseline window
+    touch_offset_115: np.ndarray | None = None  # (115,) baseline offset in policy taxel order
+    touch_delta: np.ndarray | None = None  # (T, 115) baseline-subtracted ΔADC in policy taxel order
+    touch_threshold_on: float = 120.0
+    touch_threshold_off: float = 70.0
     palm_pad_delta: dict[str, np.ndarray] | None = None  # {Palm, Tpad, Ipad, Mpad, Rpad, Lpad} -> (T,) peak ΔADC
-    motor_error_mask: np.ndarray | None = None  # (T,) bool any nonzero motor_error_code or collision_active
+    motor_error_mask: np.ndarray | None = None  # (T,) bool real collision or abnormal non-0x800/0x900 status
+    collision_mask: np.ndarray | None = None  # (T,) bool real collision_active latch
+    highload_0x900_mask: np.ndarray | None = None  # (T,) bool any joint reporting 0x900 high-load status
     anti_windup_count: np.ndarray | None = None  # (T,) int count of anti-windup clamped joints per frame
     anti_windup_joints: list[list[str]] | None = None
     # Metadata, init health, and auto-detected anomalies
@@ -388,9 +404,12 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
         init_health: dict[str, Any] = {}
         tb = stages.get("touch_baseline") or {}
         unloaded_touch_baseline: np.ndarray | None = None
+        touch_offset_115: np.ndarray | None = None
+        touch_th_on = float(tb.get("threshold_on") or rc.get("touch_threshold_on") or 120.0)
+        touch_th_off = float(tb.get("threshold_off") or rc.get("touch_threshold_off") or 70.0)
         if tb:
-            init_health["touch_threshold_on"] = tb.get("threshold_on")
-            init_health["touch_threshold_off"] = tb.get("threshold_off")
+            init_health["touch_threshold_on"] = touch_th_on
+            init_health["touch_threshold_off"] = touch_th_off
             init_health["touch_baseline_max_span"] = tb.get("max_observed_span")
             init_health["touch_baseline_frames"] = tb.get("frames")
             raw_un = tb.get("raw_unloaded_policy_order")
@@ -399,6 +418,14 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
                     unloaded_touch_baseline = np.asarray(raw_un, dtype=np.float64)
                 except Exception:
                     unloaded_touch_baseline = None
+            off_sdk = tb.get("offset_sdk")
+            if isinstance(off_sdk, list) and len(off_sdk) == 115:
+                try:
+                    touch_offset_115 = np.asarray(off_sdk, dtype=np.float32)
+                except Exception:
+                    touch_offset_115 = None
+            if touch_offset_115 is None and unloaded_touch_baseline is not None:
+                touch_offset_115 = unloaded_touch_baseline.mean(axis=0).astype(np.float32)
         hi = stages.get("hand_initialized") or {}
         if hi and "q_rad" in hi and "q_rad" in grasp_cfg:
             q_init = np.asarray(hi["q_rad"], dtype=np.float64)
@@ -523,6 +550,32 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
                 bits_list.append(bv)
         touch_raw = np.stack(raw_list, axis=0) if len(raw_list) == n else None
         touch_bits = np.stack(bits_list, axis=0) if len(bits_list) == n else None
+        touch_delta = (
+            (touch_raw - touch_offset_115[None, :]).astype(np.float32)
+            if (touch_raw is not None and touch_offset_115 is not None)
+            else None
+        )
+        # Detect systematic baseline negative-drift channels (ΔADC < -120 for >= 5 frames)
+        baseline_neg_drift_list: list[str] = []
+        if touch_delta is not None and n >= 5:
+            splits_f = [0, 31, 52, 73, 94, 115]
+            neg_counts = (touch_delta < -120.0).sum(axis=0)
+            for fi, fname in enumerate(FINGERS):
+                s0, s1 = splits_f[fi], splits_f[fi + 1]
+                for local_i, cnt in enumerate(neg_counts[s0:s1]):
+                    if int(cnt) >= 5:
+                        baseline_neg_drift_list.append(f"{fname}#{local_i + 1}({int(cnt)}f)")
+            if baseline_neg_drift_list:
+                init_health["baseline_neg_drift_count"] = len(baseline_neg_drift_list)
+                init_health["baseline_neg_drift_channels"] = ", ".join(baseline_neg_drift_list[:8])
+
+        # Dual error summary: real executed tracking residual u[t-1] - q[t] vs current command demand u[t] - q[t]
+        if n >= 2:
+            track_abs = np.abs(np.rad2deg(target_rad[:-1] - q_rad[1:]))
+            cmd_abs = np.abs(np.rad2deg(target_rad - q_rad))
+            init_health["track_err_med_deg"] = round(float(np.median(track_abs)), 3)
+            init_health["track_err_p95_deg"] = round(float(np.percentile(track_abs, 95)), 3)
+            init_health["cmd_demand_p95_deg"] = round(float(np.percentile(cmd_abs, 95)), 3)
 
         # Palm (M0) + 5 finger-pads (M2/M4/M6/M8/M10) peak delta over baseline
         pad_mids = (("Palm", "0"), ("Tpad", "2"), ("Ipad", "4"), ("Mpad", "6"), ("Rpad", "8"), ("Lpad", "10"))
@@ -550,31 +603,53 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
                 name: round(float((arr > 120.0).mean() * 100.0), 1) for name, arr in palm_pad_delta.items()
             }
 
-        # Motor error codes, collision_active, and anti-windup clamped joints
+        # Motor error codes, real collision_active, 0x900 high-load status, and anti-windup (int OR list)
         err_mask_vals: list[bool] = []
+        coll_mask_vals: list[bool] = []
+        hl900_mask_vals: list[bool] = []
         aw_counts: list[int] = []
         aw_joints_list: list[list[str]] = []
         has_aw_field = False
         for r in frames:
             mt = r.get("motor_telemetry") or {}
             ec = mt.get("motor_error_code") or []
-            has_err = (any(int(x) != 0 for x in ec) if isinstance(ec, list) else False) or bool(mt.get("collision_active", False))
-            err_mask_vals.append(has_err)
+            ec_ints = [int(x) for x in ec] if isinstance(ec, list) else []
+            coll_i = _has_collision_active(mt.get("collision_active", False))
+            has_0x900 = any(x == 0x900 for x in ec_ints)
+            has_other_fault = any(x not in (0, 0x800, 0x900) for x in ec_ints)
+            coll_mask_vals.append(coll_i)
+            hl900_mask_vals.append(has_0x900)
+            err_mask_vals.append(coll_i or has_other_fault)
             diag = r.get("diagnostics") or {}
             aw = diag.get("anti_windup_clamped_joints")
             if aw is not None:
                 has_aw_field = True
-                jlist = [str(x) for x in aw] if isinstance(aw, list) else []
-                aw_counts.append(len(jlist))
-                aw_joints_list.append(jlist)
+                if isinstance(aw, list):
+                    jlist = [str(x) for x in aw]
+                    aw_counts.append(len(jlist))
+                    aw_joints_list.append(jlist)
+                elif isinstance(aw, (int, float)):
+                    aw_counts.append(max(0, int(aw)))
+                    aw_joints_list.append([])
+                else:
+                    aw_counts.append(0)
+                    aw_joints_list.append([])
             else:
                 aw_counts.append(0)
                 aw_joints_list.append([])
         motor_error_mask = np.asarray(err_mask_vals, dtype=bool)
+        collision_mask = np.asarray(coll_mask_vals, dtype=bool)
+        highload_0x900_mask = np.asarray(hl900_mask_vals, dtype=bool)
         anti_windup_count = np.asarray(aw_counts, dtype=np.int32) if has_aw_field else None
         anti_windup_joints = aw_joints_list if has_aw_field else None
         if has_aw_field:
+            aw_act_f = int((anti_windup_count > 0).sum())
+            init_health["anti_windup_active_frames"] = aw_act_f
             init_health["anti_windup_active_pct"] = round(float((anti_windup_count > 0).mean() * 100.0), 1)
+        init_health["collision_frames"] = int(collision_mask.sum())
+        if bool(highload_0x900_mask.any()):
+            init_health["highload_0x900_frames"] = int(highload_0x900_mask.sum())
+            init_health["highload_0x900_pct"] = round(float(highload_0x900_mask.mean() * 100.0), 1)
         if bool(motor_error_mask.any()):
             init_health["motor_fault_frames"] = int(motor_error_mask.sum())
 
@@ -620,8 +695,32 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
                     motor_error_mask,
                     "motor_fault_or_collision",
                     "critical",
-                    f"Motor error code or collision latch active ({int(motor_error_mask.sum())}/{n} frames)",
+                    f"Real collision latch or abnormal motor fault status ({int(motor_error_mask.sum())}/{n} frames)",
                 )
+            )
+        if bool(highload_0x900_mask.any()):
+            badges.append(f"0x900:{int(highload_0x900_mask.sum())}f")
+            anomalies.extend(
+                _contiguous_events(
+                    t_s,
+                    highload_0x900_mask,
+                    "motor_highload_0x900",
+                    "warn",
+                    f"Motor status 0x900 high-load / current-clamp diagnostic active ({int(highload_0x900_mask.sum())}/{n} frames; collision={int(collision_mask.sum())})",
+                )
+            )
+        if baseline_neg_drift_list:
+            badges.append(f"base_drift:{len(baseline_neg_drift_list)}ch")
+            anomalies.append(
+                {
+                    "type": "baseline_negative_drift",
+                    "severity": "warn",
+                    "t_start": 0.0,
+                    "t_end": round(float(t_s[-1]) if n > 1 else 0.0, 3),
+                    "frame_start": 0,
+                    "frame_end": max(0, n - 1),
+                    "message": f"Baseline offset systematic negative drift (<-120 ΔADC): {', '.join(baseline_neg_drift_list[:6])}",
+                }
             )
         if palm_pad_delta is not None and bool((palm_pad_delta["Palm"] > 120.0).any()):
             pmask = palm_pad_delta["Palm"] > 120.0
@@ -652,8 +751,14 @@ def load_trial_jsonl(path: Path) -> LoadedTrial:
             sim_obj_speed_rad_s=sim_bundle["sim_speed"], sim_object=sim_bundle["sim_object"],
             sim_video_path=sim_bundle["video_path"], sim_parity_summary=sim_bundle["parity"],
             unloaded_touch_baseline=unloaded_touch_baseline,
+            touch_offset_115=touch_offset_115,
+            touch_delta=touch_delta,
+            touch_threshold_on=touch_th_on,
+            touch_threshold_off=touch_th_off,
             palm_pad_delta=palm_pad_delta,
             motor_error_mask=motor_error_mask,
+            collision_mask=collision_mask,
+            highload_0x900_mask=highload_0x900_mask,
             anti_windup_count=anti_windup_count,
             anti_windup_joints=anti_windup_joints,
             header=header, init_health=init_health, anomalies=anomalies, anomaly_badges=badges[:6],
@@ -853,6 +958,54 @@ def _load_paired_policy_sim(
                     int(meta.get("best_env_id", 0)), q_real, target_rad, sim_q, sim_u, real_bits, sim_bits, 0
                 )
                 parity["mode"] = mode_lbl
+                # Also compute causal time-aligned parity: sim[k] vs real[k+1] (matching deploy log order read-then-send)
+                if real_bits is not None and sim_bits is not None and len(real_bits) >= 3 and len(sim_bits) >= 3:
+                    br_al = (real_bits[1:] > 0.5).astype(np.float64)
+                    bs_al = (sim_bits[:-1] > 0.5).astype(np.float64)
+                    tp_a = float(np.sum((br_al == 1) & (bs_al == 1)))
+                    fp_a = float(np.sum((br_al == 0) & (bs_al == 1)))
+                    fn_a = float(np.sum((br_al == 1) & (bs_al == 0)))
+                    parity["time_aligned_taxel_iou"] = round(tp_a / max(tp_a + fp_a + fn_a, 1.0), 4)
+                    parity["time_aligned_area_ratio"] = round(
+                        float(bs_al.sum(axis=1).mean()) / max(float(br_al.sum(axis=1).mean()), 1e-6), 2
+                    )
+                    parity["time_aligned_q_rmse_deg"] = round(
+                        float(np.sqrt(np.mean(np.rad2deg(q_real[1:] - sim_q[:-1]) ** 2))), 2
+                    )
+                # Parse replay physics/tactile provenance from replay_meta.json + session_raw/environment_input.yaml
+                env_yaml_p = npz_p.parent / "session_raw" / "environment_input.yaml"
+                low_torque_meta = meta.get("low_torque_cfg")
+                env_name = Path(str(meta.get("environment") or "")).parent.name if meta.get("environment") else None
+                replay_clearance_mm = None
+                replay_tactile_profile = None
+                replay_mass_kg = None
+                if env_yaml_p.exists():
+                    try:
+                        ey = yaml.safe_load(env_yaml_p.read_text(encoding="utf-8")) or {}
+                        ts_cfg = ey.get("tactile_sensing") or {}
+                        if ts_cfg.get("tactile_surface_clearance") is not None:
+                            replay_clearance_mm = round(float(ts_cfg["tactile_surface_clearance"]) * 1000.0, 2)
+                        if ts_cfg.get("profile"):
+                            replay_tactile_profile = str(ts_cfg["profile"])
+                        lt_cfg = ey.get("low_torque_sysid") or {}
+                        if lt_cfg.get("object_mass_kg") is not None:
+                            replay_mass_kg = float(lt_cfg["object_mass_kg"])
+                    except Exception:
+                        pass
+                parity["replay_low_torque_cfg"] = str(low_torque_meta) if low_torque_meta else None
+                parity["replay_env_name"] = env_name
+                parity["replay_tactile_profile"] = replay_tactile_profile
+                parity["replay_clearance_mm"] = replay_clearance_mm
+                parity["replay_mass_kg"] = replay_mass_kg
+                mismatch_notes: list[str] = []
+                if not low_torque_meta:
+                    mismatch_notes.append("low_torque_cfg=null (旧高力矩/默认200g环境，非30–60g低力矩配置)")
+                elif replay_mass_kg is not None and replay_mass_kg >= 0.15:
+                    mismatch_notes.append(f"回放物体质量 {replay_mass_kg*1000:.0f}g 与 30–60g 真机域不一致")
+                if mode_lbl == "kinematic":
+                    mismatch_notes.append("kinematic 强写关节角可能与仿真物体轨迹产生几何穿模")
+                if mismatch_notes:
+                    parity["physics_mismatch_warning"] = "；".join(mismatch_notes)
                 return {
                     "source": f"RevoLab ({mode_lbl} · env #{meta.get('best_env_id', 0)})",
                     "q_sim": sim_q,

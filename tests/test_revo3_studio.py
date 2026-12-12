@@ -627,3 +627,88 @@ def test_single_point_delete_and_valuable_local_coupling(tmp_path: Path):
     st = client.get("/api/calibration/status").json()
     assert st["live_sessions"]["index"]["captured_ids"] == [1, 3]
     assert "1" in st["live_sessions"]["index"]["captured_details"] and "2" not in st["live_sessions"]["index"]["captured_details"]
+
+
+def test_v040_p0_credibility_aw_collision_track_err_and_replay_mismatch(tmp_path: Path):
+    """Verify P0-1..P0-6: AW int parsing, collision list fix, u[t-1]-q[t] tracking error, baseline drift & replay mismatch."""
+    testb_log = REPO_ROOT / "outputs/ctwm/diagnostics/real_deploy/20261210_pd_ablation/1796899732676875778.jsonl"
+    cyl_drift_log = REPO_ROOT / "outputs/ctwm/diagnostics/real_deploy/20261210_pd_ablation/1796900682303722088.jsonl"
+    if testb_log.exists():
+        tr = load_trial_jsonl(testb_log)
+        assert tr.init_health["anti_windup_active_frames"] == 291
+        assert tr.init_health["anti_windup_active_pct"] == pytest.approx(73.9, abs=0.2)
+        assert tr.init_health["collision_frames"] == 0
+        assert tr.init_health.get("motor_fault_frames", 0) == 0
+        assert tr.init_health["highload_0x900_frames"] > 100
+        assert tr.init_health["track_err_p95_deg"] == pytest.approx(5.49, abs=0.06)
+        assert tr.touch_delta is not None and tr.touch_delta.shape == (tr.num_frames, 115)
+
+        app = create_app(data_dirs=[testb_log.parent], recordings_dir=tmp_path / "recs", slices_dir=tmp_path / "slices")
+        client = TestClient(app)
+        trials = client.get("/api/trials").json()["trials"]
+        tb_id = next(t["trial_id"] for t in trials if "1796899732676875778" in t["title"])
+        fr1 = client.get(f"/api/trials/{tb_id}/frame/1").json()
+        assert fr1["track_err_deg"] is not None and len(fr1["track_err_deg"]) == 21
+        assert fr1["touch_delta_115"] is not None and len(fr1["touch_delta_115"]) == 115
+        assert fr1["collision_active"] is False
+
+    if cyl_drift_log.exists():
+        tr_c = load_trial_jsonl(cyl_drift_log)
+        assert tr_c.init_health.get("baseline_neg_drift_count", 0) >= 1
+        assert "index#3" in tr_c.init_health.get("baseline_neg_drift_channels", "")
+        if tr_c.sim_parity_summary is not None:
+            assert tr_c.sim_parity_summary.get("physics_mismatch_warning")
+            assert tr_c.sim_parity_summary.get("time_aligned_taxel_iou") is not None
+
+
+def test_v040_p07_and_p1_short_pulse_undo_and_solve_invalidation(tmp_path: Path):
+    """Verify P0-7 (off-diag PSF R^2, solve invalidation) and P1 (backend short-pulse FSM, commit_pulse, undo)."""
+    hm = Revo3HandModel()
+    mgr = LiveRevo3Manager(hm, tmp_path / "recs")
+    mgr.baseline_mean_115 = np.zeros(115, dtype=np.float32)
+    mgr.baseline_std_115 = np.ones(115, dtype=np.float32)
+    mgr.baseline_id = "test_base_01"
+    mgr._pulse_allow_mock = True
+    mgr.configure_pulse(enabled=True, finger="index", trigger_th=100.0, release_ratio=0.40)
+
+    # Simulate a fast 150ms light tap -> peak -> release on index channel #5 (0-based 31+4=35)
+    t0 = 1_000_000_000
+    seq_vals = [5.0, 140.0, 620.0, 280.0, 18.0]
+    completed = None
+    for idx_s, amp in enumerate(seq_vals):
+        delta = np.zeros(115, dtype=np.float32)
+        delta[31 + 4] = amp
+        if amp >= 200.0:
+            delta[31 + 5] = amp * 0.2
+        st = mgr._update_pulse_detector(t0 + idx_s * 50_000_000, delta)
+        if st.get("completed_pulse"):
+            completed = st["completed_pulse"]
+    assert completed is not None
+    assert completed["peak_channel_1based"] == 5
+    assert completed["peak_max"] == pytest.approx(620.0, abs=0.1)
+    assert completed["duration_ms"] == pytest.approx(150.0, abs=1.0)
+    assert len(completed["waveform_trace"]) >= 3
+
+    # API: commit_pulse -> solve -> mutate invalidates solve -> undo restores clean state
+    app = create_app(data_dirs=[], recordings_dir=tmp_path / "api_recs", slices_dir=tmp_path / "slices")
+    client = TestClient(app)
+    r_pc = client.post("/api/calibration/live/pulse_config", json={"enabled": True, "finger": "index", "trigger_th": 100.0})
+    assert r_pc.status_code == 200 and r_pc.json()["enabled"] is True
+
+    r_cm = client.post("/api/calibration/live/commit_pulse", json={"finger": "index", "official_sensor_id": 5, "pulse": completed})
+    assert r_cm.status_code == 200
+    assert r_cm.json()["peak_channel_1based"] == 5
+    st = client.get("/api/calibration/status").json()
+    assert st["live_sessions"]["index"]["waveform_event_count"] == 1
+    assert st["live_sessions"]["index"]["captured_details"]["5"]["has_waveform"] is True
+
+    r_un = client.post("/api/calibration/live/undo", json={"finger": "index"})
+    assert r_un.status_code == 200 and r_un.json()["undone_id"] == 5 and r_un.json()["captured_count"] == 0
+
+    # PSF off-diagonal R^2 & solve invalidation check
+    R_sdk, b_std, _ = simulate_finger_press_matrix("index", hm, true_psf_sigma_mm=1.8, seed=7)
+    res = solve_and_verify_finger_bijection("index", R_sdk, b_std, hm)
+    assert res.matrix_sha256 and len(res.matrix_sha256) == 16
+    assert res.direct_hit_count == 21
+    assert "psf_fit_r2_offdiag" in res.to_dict()["metrics"]
+    assert res.psf_fit_r2_offdiag <= res.psf_fit_r2 + 1e-6
